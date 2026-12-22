@@ -50,3 +50,6 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     debugImplementation(libs.compose.ui.tooling)
 }
+
+// Shared independent-app runtime (locked YCommon source, existing app identity retained).
+apply(from = rootProject.file("gradle/ycommon-runtime.gradle"))
