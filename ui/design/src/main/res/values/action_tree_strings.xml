@@ -34,6 +34,7 @@
     <string name="tree_wait_timeout_ms">Timeout (ms)</string>
     <string name="tree_wait_poll_interval_ms">Polling interval (ms)</string>
     <string name="tree_foreach_variable">Current-item variable</string>
+    <string name="tree_foreach_list_source">List variable (leave empty for a fixed list)</string>
     <string name="tree_parallel_branch_format">Parallel branch %1$d</string>
     <string name="tree_delete_parallel_branch">Delete branch</string>
     <string name="tree_add_parallel_branch">Add parallel branch</string>

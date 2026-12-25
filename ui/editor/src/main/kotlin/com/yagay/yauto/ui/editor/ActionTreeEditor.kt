@@ -352,7 +352,15 @@ private fun NodeDialog(
                             { draft = node.copy(variableName = it) },
                             label = { Text(stringResource(TextR.string.tree_foreach_variable)) },
                         )
-                        ValueListEditor(node.values) { draft = node.copy(values = it) }
+                        OutlinedTextField(
+                            node.sourceVariable.orEmpty(),
+                            { draft = node.copy(sourceVariable = it.ifBlank { null }) },
+                            label = { Text(stringResource(TextR.string.tree_foreach_list_source)) },
+                            singleLine = true,
+                        )
+                        if (node.sourceVariable.isNullOrBlank()) {
+                            ValueListEditor(node.values) { draft = node.copy(values = it) }
+                        }
                         val loopLabel = stringResource(TextR.string.tree_loop_actions)
                         BranchButton(loopLabel, node.actions) {
                             children(loopLabel, node.actions) { draft = node.copy(actions = it) }
