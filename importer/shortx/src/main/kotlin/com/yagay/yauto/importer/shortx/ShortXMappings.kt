@@ -61,6 +61,11 @@ internal object ShortXMappings {
         (Json.parseToJsonElement(any.value.toString(Charsets.UTF_8)).jsonObject["note"] as? JsonPrimitive)?.contentOrNull
     } else ProtoFields(any.value).string(99)
 
+    fun actionBreaksOnError(any: AnyStub): Boolean = if (any.isJson) {
+        val obj = Json.parseToJsonElement(any.value.toString(Charsets.UTF_8)) as? JsonObject
+        (obj?.get("actionOnError") as? JsonPrimitive)?.intOrNull == 1
+    } else ProtoFields(any.value).varint(97) == 1L
+
     private fun nativeJsonAction(any: AnyStub, importerId: String): FeatureRef? {
         val obj = Json.parseToJsonElement(any.value.toString(Charsets.UTF_8)) as? JsonObject ?: return null
         if (obj["customContextDataKey"] != null || (obj["actionOnError"] as? JsonPrimitive)?.contentOrNull?.let { it !in setOf("0", "") } == true) return null
