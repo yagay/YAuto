@@ -236,7 +236,7 @@ class AutomationEngine(
                 Signal.Next
             }
             is ActionNode.ForEach -> {
-                val values = node.sourceVariable?.takeIf { it.isNotBlank() }?.let { sourceName ->
+                val values = node.sourceVariable?.trim()?.takeIf { it.isNotEmpty() }?.let { sourceName ->
                     (variables.get(sourceName) as? ConfigValue.ListValue)?.value
                         ?: return Signal.Failure(userText("feature.variable_not_list"))
                 } ?: node.values
