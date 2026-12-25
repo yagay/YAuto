@@ -83,5 +83,21 @@ class RuntimeSettingsWiringTest(unittest.TestCase):
         self.assertIn("rememberPageNavigation(RuntimeSettingsPage.OVERVIEW)", screen)
         self.assertIn("navigation.back()", screen)
 
+    def test_enabled_runtime_recovers_after_update_or_foreground_resume(self):
+        service = read("app/src/main/kotlin/com/yagay/yauto/AutomationRuntimeService.kt")
+        receiver = read("app/src/main/kotlin/com/yagay/yauto/BootReceiver.kt")
+        manifest = read("app/src/main/AndroidManifest.xml")
+        activity = read("app/src/main/kotlin/com/yagay/yauto/MainActivity.kt")
+        screen = read("app/src/main/kotlin/com/yagay/yauto/YAutoAppScreen.kt")
+        self.assertIn("android.intent.action.MY_PACKAGE_REPLACED", manifest)
+        self.assertIn("Intent.ACTION_MY_PACKAGE_REPLACED", receiver)
+        self.assertIn("AutomationRuntimeService.ensureRunningIfEnabled(app, workspace)", receiver)
+        self.assertIn("AutomationRuntimeService.ensureRunningIfEnabled(this, workspace)", activity)
+        self.assertIn("AutomationRuntimeService.ensureRunningIfEnabled(context, workspace)", screen)
+        self.assertIn("!workspace.runtimeEnabled || RuntimeEmergencyState.isPaused()", service)
+        self.assertIn("return running || start(context)", service)
+        self.assertIn("refreshAfterMs = if (accepted) 60_000L else 5_000L", service)
+        self.assertIn("lastKeySubscription", service)
+
 if __name__ == "__main__":
     unittest.main()

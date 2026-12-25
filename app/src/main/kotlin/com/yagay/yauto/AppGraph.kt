@@ -159,6 +159,32 @@ class AppGraph(context: Context) {
         safelyUnit("diagnostic:notification-access") {
             diagnosticRegistry.register(NotificationAccessDiagnosticCollector(appContext))
         }
+        safelyUnit("diagnostic:runtime-service") {
+            diagnosticRegistry.register(object : DiagnosticCollector {
+                override val id = "yauto.runtime.service"
+                override suspend fun status(): CollectorStatus {
+                    val active = AutomationRuntimeService.isRunning()
+                    return CollectorStatus(id, active, userText(if (active)
+                        "diagnostics.runtime_service.running" else "diagnostics.runtime_service.stopped"))
+                }
+                override suspend fun collect(context: DiagnosticContext): List<DiagnosticRecord> {
+                    val current = status()
+                    return listOf(DiagnosticRecord(
+                        source = DiagnosticSource.YAUTO,
+                        timestampEpochMs = System.currentTimeMillis(),
+                        title = userText("diagnostics.runtime_service.title"),
+                        message = current.message.orEmpty(),
+                        context = context,
+                        attributes = mapOf(
+                            "serviceRunning" to current.available.toString(),
+                            "masterEnabled" to (workspace.snapshotOrNull()?.runtimeEnabled?.toString() ?: "unknown"),
+                            "emergencyPaused" to RuntimeEmergencyState.isPaused().toString(),
+                            "lsposedHardwareKeySubscription" to AutomationRuntimeService.hardwareKeySubscriptionStatus(),
+                        ),
+                    ))
+                }
+            })
+        }
         safelyUnit("diagnostic:accessibility") {
             diagnosticRegistry.register(AccessibilityDiagnosticCollector())
         }

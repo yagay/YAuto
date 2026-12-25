@@ -186,4 +186,7 @@
     <string name="runtime_feature_java_target_unresolved">无法解析 Java 目标：%1$s</string>
     <string name="runtime_import_trace_shortx_function">已导入 ShortX 函数：%1$s</string>
     <string name="runtime_import_trace_shortx_direct_action">已导入 ShortX 直接动作：%1$s</string>
+    <string name="runtime_diagnostics_runtime_service_title">自动化运行服务</string>
+    <string name="runtime_diagnostics_runtime_service_running">自动化运行服务正在运行</string>
+    <string name="runtime_diagnostics_runtime_service_stopped">自动化运行服务未运行</string>
 </resources>

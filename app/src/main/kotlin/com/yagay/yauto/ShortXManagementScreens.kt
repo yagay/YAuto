@@ -75,7 +75,12 @@ internal fun ShortXEngineSettingsScreen(context: Context, graph: AppGraph, onLib
                         if (value) AutomationEnableMode.ENABLE else AutomationEnableMode.DISABLE
                     )
                     if (result.success) {
-                        if (value) RuntimeEmergencyState.resume(context)
+                        if (value) {
+                            RuntimeEmergencyState.resume(context)
+                            // Enabling the master switch must also restore a stopped
+                            // foreground service, not just persist the workspace flag.
+                            AutomationRuntimeService.start(context)
+                        }
                         runtimeEnabled = value
                         feedback = saved
                     } else feedback = result.message ?: failed

@@ -156,6 +156,9 @@ internal fun YAutoAppScreen(graph: AppGraph) {
         try {
             workspace = graph.workspace.load()
             workspaceReady = true
+            // Cold starts have no in-memory snapshot yet; the loaded workspace
+            // is the canonical decision whether to resume automatic execution.
+            AutomationRuntimeService.ensureRunningIfEnabled(context, workspace)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {

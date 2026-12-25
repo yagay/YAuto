@@ -66,11 +66,24 @@ class AutomationRuntimeService : Service() {
         // Periodic refresh recovers subscriptions after a hooked process restart.
         scope.launch {
             var desired = emptySet<String>()
+            var refreshAfterMs = 60_000L
             while (isActive) {
-                withTimeoutOrNull(60_000L) { lsposedSubscriptions.receive() }?.let { desired = it }
+                withTimeoutOrNull(refreshAfterMs) { lsposedSubscriptions.receive() }?.let { desired = it }
                 val accepted = runCatching { appGraph.xposed.setSystemEventSubscriptions(desired) }
                     .getOrDefault(false)
-                if (!accepted) delay(5_000L)
+                if (!isActive) break
+                val newState = when {
+                    "android.event.hardware_key" !in desired -> "not_requested"
+                    accepted -> "ready"
+                    else -> "retrying"
+                }
+                if (lastKeySubscription != newState) {
+                    Log.i(TAG, "LSPosed hardware-key subscription: $newState, reply=$accepted")
+                }
+                lastKeySubscription = newState
+                // A failed handshake must retry in five seconds, not wait for the
+                // next 60-second periodic refresh. New workspaces can wake it earlier.
+                refreshAfterMs = if (accepted) 60_000L else 5_000L
             }
         }
         scope.launch {
@@ -272,6 +285,8 @@ class AutomationRuntimeService : Service() {
             )
         }
         eventSources.startAll(emitter).forEach(::reportSourceFailure)
+        running = true
+        Log.i(TAG, "Automation runtime ready; hardware-key event bridges attached")
         dispatcher.dispatch(RuntimeEvent("android.event.runtime_started", source = "android.runtime"), statesOnly = true)
     }
 
@@ -350,6 +365,8 @@ class AutomationRuntimeService : Service() {
     }
 
     override fun onDestroy() {
+        running = false
+        lastKeySubscription = "not_started"
         workspaceSubscription?.close()
         workspaceSubscription = null
         workspaceSubscriptions.close()
@@ -462,6 +479,20 @@ class AutomationRuntimeService : Service() {
         private const val CHANNEL_ID = "yauto_runtime"
         private const val NOTIFICATION_ID = 1001
         private const val TAG = "YAutoRuntime"
+        @Volatile private var running = false
+        @Volatile private var lastKeySubscription = "not_started"
+
+        fun isRunning(): Boolean = running
+        fun hardwareKeySubscriptionStatus(): String = lastKeySubscription
+
+        /** Restore an enabled runtime after an APK replacement or process loss.
+         * An explicit global pause or emergency latch remains authoritative.
+         */
+        fun ensureRunningIfEnabled(context: Context, workspace: WorkspaceData): Boolean {
+            if (!workspace.runtimeEnabled || RuntimeEmergencyState.isPaused() ||
+                RuntimeSettingsPreferences.emergencyLatched(context)) return false
+            return running || start(context)
+        }
 
         fun start(context: Context, boot: Boolean = false): Boolean = runCatching {
             ContextCompat.startForegroundService(context, Intent(context, AutomationRuntimeService::class.java).putExtra("boot", boot))

@@ -35,6 +35,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // A package update terminates the old foreground service. Recover it when
+        // the user returns, without clearing the persisted master/emergency pause.
+        graph.workspace.snapshotOrNull()?.let { workspace ->
+            AutomationRuntimeService.ensureRunningIfEnabled(this, workspace)
+        }
         if (FeatureHealthScanner.autoScanEnabled(this)) {
             lifecycleScope.launch {
                 delay(1_000L)
