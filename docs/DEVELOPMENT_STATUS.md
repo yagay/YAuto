@@ -35,3 +35,13 @@ CI 执行 engine、runtime、storage、diagnostics、三个 importer 和 Android
 4. 来自真实导出文件的逐功能导入对照；按兼容报告继续增加映射与回归样本。
 
 当前仍需完善完整导入映射、设备适配和产品体验；上述实现范围不能作为整个项目已完成的声明。
+
+### Physical key trigger modes
+
+The existing Accessibility key trigger keeps raw Any / Key down / Key up modes.
+Single and double presses are emitted after 300 ms without another press of that
+key, and triple press is emitted on the third release. Long press is emitted once
+at 500 ms while still held. Repeated key-down events do not count as extra presses.
+Gestures are independent for each key and input device. Android still handles the
+original key normally; only events Android exposes to the enabled Accessibility
+service can be used. System-reserved keys such as Power may not be delivered.

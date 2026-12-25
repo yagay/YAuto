@@ -31,16 +31,23 @@ class YAutoAccessibilityService : AccessibilityService() {
 
     override fun onKeyEvent(event: KeyEvent): Boolean {
         AccessibilityRuntimeBridge.dispatchKey(
-            keyCode = event.keyCode,
-            action = event.action,
-            repeatCount = event.repeatCount,
-            metaState = event.metaState,
-            deviceId = event.deviceId,
+            AccessibilityKeySnapshot(
+                keyCode = event.keyCode,
+                action = event.action,
+                repeatCount = event.repeatCount,
+                metaState = event.metaState,
+                deviceId = event.deviceId,
+                downTime = event.downTime,
+                eventTime = event.eventTime,
+                canceled = event.isCanceled,
+            ),
         )
         return false
     }
 
-    override fun onInterrupt() = Unit
+    override fun onInterrupt() {
+        AccessibilityRuntimeBridge.resetKeys()
+    }
 
     override fun onDestroy() {
         if (current === this) current = null

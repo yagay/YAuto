@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="feature_android_event_hardware_key_title">实体按键</string>
-    <string name="feature_android_event_hardware_key_description">当无障碍服务报告实体按键按下或抬起事件时运行</string>
+    <string name="feature_android_event_hardware_key_description">仅识别 Android 交给无障碍服务的实体按键事件。单击和双击会等 300 毫秒确认是否还有下一击。不拦截系统原本的按键动作。</string>
     <string name="feature_android_event_hardware_key_field_keycode">Android 按键码</string>
     <string name="feature_android_event_hardware_key_field_action">按键动作</string>
     <string name="feature_android_event_hardware_key_field_action_option_any">任意</string>
@@ -13,4 +13,8 @@
     <string name="editor_key_name_code">%1$s（%2$d）</string>
     <string name="editor_key_any">留空表示任意按键</string>
     <string name="editor_key_choose">选择常用按键</string>
+    <string name="feature_android_event_hardware_key_field_action_option_single_press">单击</string>
+    <string name="feature_android_event_hardware_key_field_action_option_double_press">双击</string>
+    <string name="feature_android_event_hardware_key_field_action_option_triple_press">三击</string>
+    <string name="feature_android_event_hardware_key_field_action_option_long_press">长按（500 毫秒）</string>
 </resources>

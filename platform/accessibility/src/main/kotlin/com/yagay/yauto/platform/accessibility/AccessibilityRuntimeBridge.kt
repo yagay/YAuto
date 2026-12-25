@@ -14,6 +14,9 @@ data class AccessibilityKeySnapshot(
     val repeatCount: Int,
     val metaState: Int,
     val deviceId: Int,
+    val downTime: Long,
+    val eventTime: Long,
+    val canceled: Boolean,
     val timestampEpochMs: Long = System.currentTimeMillis(),
 )
 
@@ -22,6 +25,8 @@ object AccessibilityRuntimeBridge {
     private val current = AtomicReference<AccessibilityWindowSnapshot?>(null)
     @Volatile private var listener: ((previous: AccessibilityWindowSnapshot?, current: AccessibilityWindowSnapshot) -> Unit)? = null
     @Volatile private var keyListener: ((AccessibilityKeySnapshot) -> Unit)? = null
+
+    @Volatile private var keyResetListener: (() -> Unit)? = null
 
     fun currentWindow(): AccessibilityWindowSnapshot? = current.get()
 
@@ -33,6 +38,14 @@ object AccessibilityRuntimeBridge {
         keyListener = value
     }
 
+    fun setKeyResetListener(value: (() -> Unit)?) {
+        keyResetListener = value
+    }
+
+    internal fun resetKeys() {
+        keyResetListener?.invoke()
+    }
+
     internal fun update(packageName: String?, className: String?) {
         val pkg = packageName?.trim().orEmpty()
         if (pkg.isEmpty()) return
@@ -42,11 +55,12 @@ object AccessibilityRuntimeBridge {
         listener?.invoke(previous, next)
     }
 
-    internal fun dispatchKey(keyCode: Int, action: Int, repeatCount: Int, metaState: Int, deviceId: Int) {
-        keyListener?.invoke(AccessibilityKeySnapshot(keyCode, action, repeatCount, metaState, deviceId))
+    internal fun dispatchKey(snapshot: AccessibilityKeySnapshot) {
+        keyListener?.invoke(snapshot)
     }
 
     internal fun clearIfServiceStops() {
         current.set(null)
+        resetKeys()
     }
 }

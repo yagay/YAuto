@@ -6,7 +6,9 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.util.Log
 import android.view.KeyEvent
 import androidx.core.app.NotificationCompat
@@ -19,6 +21,8 @@ import com.yagay.yauto.core.model.ExecutionId
 import com.yagay.yauto.core.model.RuntimeEvent
 import com.yagay.yauto.core.model.userText
 import com.yagay.yauto.platform.accessibility.AccessibilityRuntimeBridge
+import com.yagay.yauto.platform.accessibility.HardwareKeyGestures
+import com.yagay.yauto.platform.accessibility.PhysicalKey
 import com.yagay.yauto.platform.android.*
 import com.yagay.yauto.ui.design.R as TextR
 import kotlinx.coroutines.CoroutineScope
@@ -32,6 +36,7 @@ class AutomationRuntimeService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val eventSources = AndroidEventSourceManager()
     private var graph: AppGraph? = null
+    private var keyGestures: HardwareKeyGestures? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -68,9 +73,37 @@ class AutomationRuntimeService : Service() {
                 dispatcher.dispatch(RuntimeEvent("android.event.app_foreground", currentPayload, source = "accessibility.window"))
             }
         }
+        val handler = Handler(Looper.getMainLooper())
+        val gestures = HardwareKeyGestures(
+            scheduleAt = { uptime, callback ->
+                val task = Runnable { callback() }
+                handler.postAtTime(task, uptime)
+                val cancel: () -> Unit = { handler.removeCallbacks(task) }
+                cancel
+            },
+            emit = { key, gesture ->
+                dispatcher.dispatch(RuntimeEvent(
+                    "android.event.hardware_key",
+                    mapOf(
+                        "keyCode" to ConfigValue.NumberValue(key.keyCode.toDouble()),
+                        "deviceId" to ConfigValue.NumberValue(key.deviceId.toDouble()),
+                        "gesture" to ConfigValue.StringValue(gesture),
+                    ),
+                    source = "accessibility.key.gesture",
+                ))
+            },
+        )
+        keyGestures = gestures
+        AccessibilityRuntimeBridge.setKeyResetListener(gestures::reset)
         AccessibilityRuntimeBridge.setKeyListener { key ->
             val action = when (key.action) { KeyEvent.ACTION_DOWN -> "down"; KeyEvent.ACTION_UP -> "up"; else -> "other" }
             dispatcher.dispatch(RuntimeEvent("android.event.hardware_key", mapOf("keyCode" to ConfigValue.NumberValue(key.keyCode.toDouble()), "action" to ConfigValue.StringValue(action), "repeatCount" to ConfigValue.NumberValue(key.repeatCount.toDouble()), "metaState" to ConfigValue.NumberValue(key.metaState.toDouble()), "deviceId" to ConfigValue.NumberValue(key.deviceId.toDouble())), source = "accessibility.key"))
+            val physicalKey = PhysicalKey(key.deviceId, key.keyCode)
+            when (key.action) {
+                KeyEvent.ACTION_DOWN -> gestures.down(physicalKey, key.downTime, key.repeatCount)
+                KeyEvent.ACTION_UP -> gestures.up(physicalKey, key.downTime, key.eventTime, key.canceled)
+                else -> Unit
+            }
         }
         eventSources.startAll(emitter).forEach(::reportSourceFailure)
         dispatcher.dispatch(RuntimeEvent("android.event.runtime_started", source = "android.runtime"), statesOnly = true)
@@ -82,7 +115,19 @@ class AutomationRuntimeService : Service() {
         return START_STICKY
     }
 
-    override fun onDestroy() { AccessibilityRuntimeBridge.setListener(null); AccessibilityRuntimeBridge.setKeyListener(null); SurfaceRuntimeBridge.attach(null); eventSources.stopAll().forEach(::reportSourceFailure); eventSources.clear(); graph = null; scope.cancel(); super.onDestroy() }
+    override fun onDestroy() {
+        AccessibilityRuntimeBridge.setListener(null)
+        AccessibilityRuntimeBridge.setKeyListener(null)
+        AccessibilityRuntimeBridge.setKeyResetListener(null)
+        keyGestures?.reset()
+        keyGestures = null
+        SurfaceRuntimeBridge.attach(null)
+        eventSources.stopAll().forEach(::reportSourceFailure)
+        eventSources.clear()
+        graph = null
+        scope.cancel()
+        super.onDestroy()
+    }
     override fun onBind(intent: Intent?): IBinder? = null
     private fun registerSource(component: String, factory: () -> AndroidEventSource) { eventSources.add(component, factory)?.let(::reportSourceFailure) }
     private fun reportSourceFailure(failure: EventSourceFailure) {
