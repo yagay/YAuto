@@ -84,8 +84,19 @@ internal fun registerXposedSystemBridge(
                     when (intent.getStringExtra("operation")) {
                         SystemBridgeProtocol.PING -> Unit
                         SystemBridgeProtocol.GOOGLE_CIRCLE_SEARCH -> {
-                            emitLog(Log.INFO, "Google CTS request received", null)
-                            startGoogleCircleSearch(classLoader)
+                            val received = SystemClock.elapsedRealtime()
+                            val sent = intent.getLongExtra(SystemBridgeProtocol.CTS_DISPATCH_ELAPSED_MS, -1L)
+                            val queueMs = if (sent in 0L..received) received - sent else -1L
+                            response.putLong(SystemBridgeProtocol.CTS_QUEUE_MS, queueMs)
+                            emitLog(Log.INFO, "Google CTS request received: queueMs=$queueMs", null)
+                            val nativeStarted = SystemClock.elapsedRealtime()
+                            try {
+                                startGoogleCircleSearch(classLoader)
+                            } finally {
+                                val nativeMs = SystemClock.elapsedRealtime() - nativeStarted
+                                response.putLong(SystemBridgeProtocol.CTS_NATIVE_MS, nativeMs)
+                                emitLog(Log.INFO, "Google CTS native session call: nativeMs=$nativeMs", null)
+                            }
                             emitLog(Log.INFO, "Google CTS session accepted", null)
                         }
                         SystemBridgeProtocol.EVENT_DELIVERY_PROBE -> {

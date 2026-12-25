@@ -141,6 +141,12 @@ interface CapabilityBackend {
     val id: String
     val priority: Int
     suspend fun isAvailable(environment: RuntimeEnvironment): Boolean
+    /** A backend may combine the availability check with its real, authenticated request.
+     * Implementations opting in must report the actual reply/failure, never assume success.
+     * Existing backends continue to use the normal live availability check.
+     */
+    suspend fun canAttempt(request: CapabilityRequest, environment: RuntimeEnvironment): Boolean =
+        isAvailable(environment)
     fun supports(request: CapabilityRequest, environment: RuntimeEnvironment): Boolean
     suspend fun execute(request: CapabilityRequest, environment: RuntimeEnvironment): CapabilityResult
 }
@@ -233,7 +239,7 @@ class CapabilityBroker(
                 if (rootGranted) continue
             }
             val available = try {
-                backend.isAvailable(environment)
+                backend.canAttempt(request, environment)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) { false }

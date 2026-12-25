@@ -30,6 +30,35 @@ class CapabilityBrokerResilienceTest {
         assertTrue(result.success)
         assertEquals("healthy", result.backendId)
     }
+    @Test fun backendCanCheckAvailabilityWithTheRealInteractiveRequest() = runBlocking {
+        val calls = mutableListOf<String>()
+        val backend = object : CapabilityBackend {
+            override val id = "lsposed"
+            override val priority = 90
+            override fun supports(request: CapabilityRequest, environment: RuntimeEnvironment) = true
+            override suspend fun isAvailable(environment: RuntimeEnvironment): Boolean {
+                calls += "probe"
+                return true
+            }
+            override suspend fun canAttempt(request: CapabilityRequest, environment: RuntimeEnvironment): Boolean =
+                if (request.operationId == SystemOperations.GOOGLE_CIRCLE_SEARCH) true
+                else isAvailable(environment)
+            override suspend fun execute(request: CapabilityRequest, environment: RuntimeEnvironment): CapabilityResult {
+                calls += "execute:${request.operationId}"
+                return CapabilityResult(false, message = "native reply failed")
+            }
+        }
+        val broker = CapabilityBroker({ environment }, listOf(backend))
+        val circle = broker.execute(CapabilityRequest(CapabilityIds.LSPOSED,
+            SystemOperations.GOOGLE_CIRCLE_SEARCH, allowFallback = false))
+        assertFalse(circle.success)
+        assertEquals(CapabilityFailureKind.EXECUTION_FAILED, circle.failureKind)
+        assertEquals(listOf("execute:${SystemOperations.GOOGLE_CIRCLE_SEARCH}"), calls)
+        calls.clear()
+        broker.execute(CapabilityRequest(CapabilityIds.SYSTEM_UI, SystemOperations.SLEEP))
+        assertEquals(listOf("probe", "execute:${SystemOperations.SLEEP}"), calls)
+    }
+
     @Test fun throwingSupportCheckDoesNotBlockHealthyBackend() = runBlocking {
         val broken = object : CapabilityBackend {
             override val id = "broken"

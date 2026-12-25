@@ -47,6 +47,20 @@ class SingleBackendExecutionPolicyTest(unittest.TestCase):
         self.assertIn('"showSessionFromSession"', registration)
         self.assertIn('check(result == true)', registration)
 
+    def test_circle_search_does_not_queue_a_probe_before_the_action(self):
+        broker = read("core/capability/src/main/kotlin/com/yagay/yauto/core/capability/Capability.kt")
+        self.assertIn("backend.canAttempt(request, environment)", broker)
+        backend = read("platform/xposed/src/main/kotlin/com/yagay/yauto/platform/xposed/XposedBackend.kt")
+        self.assertRegex(backend, r"(?s)override suspend fun canAttempt\(.*?if \(request.operationId == SystemOperations.GOOGLE_CIRCLE_SEARCH.*?\) true\s*else isAvailable\(environment\)")
+        self.assertIn("intent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND)", backend)
+        self.assertIn("SystemBridgeProtocol.CTS_DISPATCH_ELAPSED_MS", backend)
+        self.assertIn("val roundTripMs = SystemClock.elapsedRealtime() - dispatchElapsedMs", backend)
+        registration = read("platform/xposed/src/main/kotlin/com/yagay/yauto/platform/xposed/XposedSystemBridgeRegistration.kt")
+        self.assertIn("response.putLong(SystemBridgeProtocol.CTS_QUEUE_MS, queueMs)", registration)
+        self.assertIn("response.putLong(SystemBridgeProtocol.CTS_NATIVE_MS, nativeMs)", registration)
+        pack = read("feature/standard/src/main/kotlin/com/yagay/yauto/feature/standard/SystemFeaturePack.kt")
+        self.assertIn("allowFallback = operation != SystemOperations.GOOGLE_CIRCLE_SEARCH", pack)
+
     def test_health_scanner_reports_one_alternative_not_all_permissions(self):
         s = read("app/src/main/kotlin/com/yagay/yauto/FeatureHealthScanner.kt")
         self.assertIn('val nextOption = options.minWithOrNull(', s)

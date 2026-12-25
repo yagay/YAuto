@@ -8,6 +8,7 @@ import java.util.UUID
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import com.yagay.yauto.core.capability.*
 import com.yagay.yauto.core.diagnostics.*
 import com.yagay.yauto.core.model.ConfigValue
@@ -41,6 +42,14 @@ class XposedBackend(context: Context) : CapabilityBackend, XposedBridgeContract,
 
     override suspend fun isAvailable(environment: RuntimeEnvironment): Boolean =
         probeSystemBridge() == XposedBridgeProbe.READY
+
+    // Circle to Search is user-interactive. Its version-checked, permission-protected
+    // operation reply doubles as the transport check; never queue a separate PING first.
+    // Other operations and the diagnostics screen retain their existing live probes.
+    override suspend fun canAttempt(request: CapabilityRequest, environment: RuntimeEnvironment): Boolean =
+        if (request.operationId == SystemOperations.GOOGLE_CIRCLE_SEARCH &&
+            (request.capability == CapabilityIds.LSPOSED || request.capability == CapabilityIds.SYSTEM_UI)) true
+        else isAvailable(environment)
 
     private suspend fun probeSystemBridge(force: Boolean = false): XposedBridgeProbe = availabilityMutex.withLock {
         if (!force) lastProbe?.takeIf { it.isFresh(monotonicMs()) }?.let { return@withLock it.outcome }
@@ -276,7 +285,20 @@ class XposedBackend(context: Context) : CapabilityBackend, XposedBridgeContract,
                 else -> Unit
             }
         }
-        return orderedRequest(intent)
+        if (operation != SystemBridgeProtocol.GOOGLE_CIRCLE_SEARCH) return orderedRequest(intent)
+
+        // A single foreground-priority broadcast is enough; do not retry a session
+        // after a timeout because Google may already have accepted the first request.
+        val dispatchElapsedMs = SystemClock.elapsedRealtime()
+        intent.addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+        intent.putExtra(SystemBridgeProtocol.CTS_DISPATCH_ELAPSED_MS, dispatchElapsedMs)
+        val reply = orderedRequest(intent)
+        val roundTripMs = SystemClock.elapsedRealtime() - dispatchElapsedMs
+        val queueMs = reply?.getLong(SystemBridgeProtocol.CTS_QUEUE_MS, -1L) ?: -1L
+        val nativeMs = reply?.getLong(SystemBridgeProtocol.CTS_NATIVE_MS, -1L) ?: -1L
+        Log.i("YAutoBridge", "Google CTS: roundTripMs=$roundTripMs queueMs=$queueMs nativeMs=$nativeMs " +
+            "reply=${reply != null} success=${reply?.getBoolean("success") == true}")
+        return reply
     }
 
     private suspend fun requestPackageBehavior(request: CapabilityRequest): Bundle? {

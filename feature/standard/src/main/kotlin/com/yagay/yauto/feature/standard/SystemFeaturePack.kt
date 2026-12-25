@@ -34,6 +34,7 @@ class SystemFeaturePack : FeaturePack {
                         CapabilityRequest(
                             capability = if (operation == SystemOperations.GOOGLE_CIRCLE_SEARCH) CapabilityIds.LSPOSED else CapabilityIds.SYSTEM_UI,
                             operationId = operation,
+                            allowFallback = operation != SystemOperations.GOOGLE_CIRCLE_SEARCH,
                             preferredBackendId = feature.preferredBackendId(),
                         ),
                     )
