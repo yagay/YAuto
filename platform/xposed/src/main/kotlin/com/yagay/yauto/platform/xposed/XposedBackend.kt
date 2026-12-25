@@ -20,9 +20,9 @@ class XposedBackend(context: Context) : CapabilityBackend, XposedBridgeContract,
     override val priority = 90
     override val protocolVersion = SystemBridgeProtocol.VERSION
     override fun isConnected() = connected
-    override fun supportedOperations() = setOf(SystemOperations.SLEEP, SystemOperations.EXPAND_NOTIFICATIONS, SystemOperations.COLLAPSE_PANELS)
+    override fun supportedOperations() = setOf(SystemOperations.SLEEP, SystemOperations.EXPAND_NOTIFICATIONS, SystemOperations.COLLAPSE_PANELS, SystemOperations.GOOGLE_CIRCLE_SEARCH)
     override suspend fun isAvailable(environment: RuntimeEnvironment): Boolean = request(SystemBridgeProtocol.PING)?.getBoolean("success") == true
-    override fun supports(request: CapabilityRequest, environment: RuntimeEnvironment) = request.capability == CapabilityIds.SYSTEM_UI && request.operationId in supportedOperations()
+    override fun supports(request: CapabilityRequest, environment: RuntimeEnvironment) = (request.capability == CapabilityIds.SYSTEM_UI || request.capability == CapabilityIds.LSPOSED) && request.operationId in supportedOperations()
     override suspend fun execute(request: CapabilityRequest, environment: RuntimeEnvironment): CapabilityResult {
         val result = request(request.operationId)
         return CapabilityResult(result?.getBoolean("success") == true, id, message = result?.getString("error") ?: if (result == null) userText("capability.lsposed_no_response") else null)
