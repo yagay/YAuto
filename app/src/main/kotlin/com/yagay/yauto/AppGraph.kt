@@ -93,7 +93,7 @@ class AppGraph(context: Context) {
                     source = DiagnosticSource.ANDROID,
                     timestampEpochMs = System.currentTimeMillis(),
                     title = userText("diagnostics.accessibility.title"),
-                    message = "Android platform SDK " + Build.VERSION.SDK_INT,
+                    message = userText("diagnostics.enabled"),
                     context = context,
                     attributes = mapOf(
                         "api" to Build.VERSION.SDK_INT.toString(),
