@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="feature_accessibility_circle_to_search_title">Google 圈选即搜（实验）</string>
+    <string name="feature_accessibility_circle_to_search_description">长按屏幕上的系统导航控件。请先在手机设置开启圈选即搜，并保持亮屏解锁、启用 YAuto 无障碍。</string>
+    <string name="runtime_accessibility_circle_search_screen_unavailable">请亮屏并解锁后再触发圈选即搜</string>
+    <string name="runtime_accessibility_circle_search_navigation_unavailable">未识别到可见的系统导航控件，没有发送触摸</string>
+    <string name="runtime_accessibility_circle_search_gesture_canceled">Android 取消了导航长按手势</string>
+    <string name="runtime_accessibility_circle_search_gesture_dispatched">已发送导航长按，无法确认圈选即搜是否打开</string>
+</resources>

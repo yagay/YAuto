@@ -7,6 +7,7 @@ object AccessibilityOperations {
     const val LONG_CLICK_TEXT = "accessibility.long_click_text"
     const val INPUT_TEXT = "accessibility.input_text"
     const val INPUT_TEXT_VIEW_ID = "accessibility.input_text_view_id"
+    const val CIRCLE_TO_SEARCH = "accessibility.circle_to_search"
     const val GLOBAL_ACTION = "accessibility.global_action"
     const val TAP = "accessibility.gesture.tap"
     const val SWIPE = "accessibility.gesture.swipe"

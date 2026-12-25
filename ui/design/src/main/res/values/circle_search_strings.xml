@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="feature_accessibility_circle_to_search_title">Google Circle to Search (experimental)</string>
+    <string name="feature_accessibility_circle_to_search_description">Long-press the visible system navigation control. Turn on Circle to Search in Android first. Requires Accessibility and an unlocked screen.</string>
+    <string name="runtime_accessibility_circle_search_screen_unavailable">Circle to Search needs the screen on and unlocked</string>
+    <string name="runtime_accessibility_circle_search_navigation_unavailable">Could not identify a visible system navigation control; no touch was sent</string>
+    <string name="runtime_accessibility_circle_search_gesture_canceled">Android canceled the navigation long-press</string>
+    <string name="runtime_accessibility_circle_search_gesture_dispatched">Navigation long-press sent; whether Circle to Search opened is not confirmed</string>
+</resources>

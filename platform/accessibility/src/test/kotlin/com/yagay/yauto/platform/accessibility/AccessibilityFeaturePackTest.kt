@@ -46,7 +46,7 @@ class AccessibilityFeaturePackTest {
     @Test
     fun `pack registers removable UI automation actions conditions and foreground features`() = runBlocking {
         val registry = FeatureRegistry().apply { install(AccessibilityFeaturePack()) }
-        assertEquals(17, registry.allDescriptors().count { it.ownerPackId == "accessibility.actions" })
+        assertEquals(18, registry.allDescriptors().count { it.ownerPackId == "accessibility.actions" })
         assertNotNull(registry.actionExecutor(AccessibilityOperations.CLICK_TEXT))
         assertNotNull(registry.actionExecutor(AccessibilityOperations.LONG_CLICK_TEXT))
         assertNotNull(registry.actionExecutor(AccessibilityOperations.INPUT_TEXT_VIEW_ID))
@@ -79,6 +79,20 @@ class AccessibilityFeaturePackTest {
 
         registry.uninstallPack("accessibility.actions")
         assertTrue(registry.allDescriptors().none { it.ownerPackId == "accessibility.actions" })
+    }
+
+    @Test
+    fun `Circle to Search invokes only the dedicated accessibility operation`() = runBlocking {
+        val registry = FeatureRegistry().apply { install(AccessibilityFeaturePack()) }
+        val id = AccessibilityOperations.CIRCLE_TO_SEARCH
+        val result = registry.actionExecutor(id)!!.execute(FeatureRef(id), context(CapabilityClient { request ->
+            assertEquals(com.yagay.yauto.core.capability.CapabilityIds.ACCESSIBILITY, request.capability)
+            assertEquals(id, request.operationId)
+            assertTrue(request.payload.isEmpty())
+            CapabilityResult(false, message = "Navigation target unavailable")
+        }))
+        assertFalse(result.success)
+        assertEquals("Navigation target unavailable", result.message)
     }
 
     @Test
