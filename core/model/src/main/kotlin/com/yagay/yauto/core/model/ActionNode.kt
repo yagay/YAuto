@@ -108,6 +108,8 @@ sealed interface ActionNode {
         val condition: PredicateNode,
         val timeoutMs: Long = 60_000L,
         val pollIntervalMs: Long = 500L,
+        /** Omit the node deadline; the automation execution limit still applies. */
+        val unlimited: Boolean = false,
     ) : ActionNode
 
     @Serializable @SerialName("call_flow")

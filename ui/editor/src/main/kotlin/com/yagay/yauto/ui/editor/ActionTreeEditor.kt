@@ -327,6 +327,10 @@ private fun NodeDialog(
                         TextButton(onClick = {
                             condition(node.condition) { draft = node.copy(condition = it) }
                         }) { Text(stringResource(TextR.string.tree_edit_condition)) }
+                        Row {
+                            Checkbox(node.unlimited, { draft = node.copy(unlimited = it) })
+                            Text(stringResource(TextR.string.tree_wait_no_node_deadline))
+                        }
                         OutlinedTextField(
                             node.timeoutMs.toString(),
                             { text ->
@@ -334,6 +338,7 @@ private fun NodeDialog(
                                     draft = node.copy(timeoutMs = it)
                                 }
                             },
+                            enabled = !node.unlimited,
                             label = { Text(stringResource(TextR.string.tree_wait_timeout_ms)) },
                         )
                         OutlinedTextField(

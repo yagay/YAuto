@@ -32,6 +32,7 @@
     <string name="tree_loop_actions">Loop actions</string>
     <string name="tree_edit_loop_condition">Edit loop condition</string>
     <string name="tree_wait_timeout_ms">Timeout (ms)</string>
+    <string name="tree_wait_no_node_deadline">No step timeout (automation limit still applies)</string>
     <string name="tree_wait_poll_interval_ms">Polling interval (ms)</string>
     <string name="tree_foreach_variable">Current-item variable</string>
     <string name="tree_foreach_list_source">List variable (leave empty for a fixed list)</string>

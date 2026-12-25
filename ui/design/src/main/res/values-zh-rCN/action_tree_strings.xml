@@ -32,6 +32,7 @@
     <string name="tree_loop_actions">循环动作</string>
     <string name="tree_edit_loop_condition">编辑循环条件</string>
     <string name="tree_wait_timeout_ms">超时时间（毫秒）</string>
+    <string name="tree_wait_no_node_deadline">不限本步骤等待时间（仍受自动化总时限约束）</string>
     <string name="tree_wait_poll_interval_ms">轮询间隔（毫秒）</string>
     <string name="tree_foreach_variable">当前项变量名</string>
     <string name="tree_foreach_list_source">列表变量（留空则使用固定列表）</string>
