@@ -21,9 +21,36 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 
 fun interface FlowResolver { suspend fun resolve(id: FlowId): Flow? }
 object EmptyFlowResolver : FlowResolver { override suspend fun resolve(id: FlowId): Flow? = null }
+
+fun interface RuntimeEventWaiter {
+    suspend fun await(
+        events: List<FeatureRef>,
+        variables: Map<String, ConfigValue>,
+        timeoutMs: Long?,
+        executionId: ExecutionId,
+        nodeId: NodeId,
+    ): Boolean
+}
+
+/**
+ * Execution-level debugger hook. Unlike isolated UI action tests this receives
+ * nested branch, loop and flow nodes in their real execution order and a snapshot
+ * of the shared variables at each boundary.
+ */
+interface EngineDebugObserver {
+    suspend fun beforeNode(invocationId: Long, node: ActionNode, variables: Map<String, ConfigValue>)
+    suspend fun afterNode(
+        invocationId: Long,
+        node: ActionNode,
+        variables: Map<String, ConfigValue>,
+        success: Boolean,
+        elapsedMs: Long,
+    )
+}
 
 enum class AutomationPhase { ENTER, EVENT, EXIT }
 
@@ -40,12 +67,14 @@ class AutomationEngine(
     private val capabilities: CapabilityClient,
     private val tracer: ExecutionTracer,
     private val flowResolver: FlowResolver = EmptyFlowResolver,
+    private val eventWaiter: RuntimeEventWaiter? = null,
     private val expressions: ExpressionEngine = SimpleExpressionEngine(),
 ) {
     suspend fun execute(
         automation: Automation,
         phase: AutomationPhase,
         eventVariables: Map<String, ConfigValue> = emptyMap(),
+        debugObserver: EngineDebugObserver? = null,
     ): EngineResult {
         val executionId = ExecutionId(UUID.randomUUID().toString())
         val variables = RuntimeVariables(automation.variables + eventVariables)
@@ -64,12 +93,23 @@ class AutomationEngine(
         return try {
             require(automation.executionPolicy.maxRuntimeMs > 0) { userText("engine.runtime_limit_positive") }
             require(automation.executionPolicy.maxLoopIterations > 0) { userText("engine.loop_limit_positive") }
-            val signal = withTimeoutOrNull(automation.executionPolicy.maxRuntimeMs) {
-                executeNodes(nodes, executionId, variables, automation, null, automation.executionPolicy.maxLoopIterations)
+            val debugRuntimeLimitMs = if (debugObserver != null)
+                maxOf(automation.executionPolicy.maxRuntimeMs, 3_600_000L)
+            else automation.executionPolicy.maxRuntimeMs
+            val signal = withTimeoutOrNull(debugRuntimeLimitMs) {
+                withContext(EngineDebugContext(debugObserver)) {
+                    executeNodes(nodes, executionId, variables, automation, null, automation.executionPolicy.maxLoopIterations)
+                }
             } ?: Signal.Failure(userText("engine.execution_timeout", automation.executionPolicy.maxRuntimeMs))
             val result = when (signal) {
                 is Signal.Failure -> EngineResult(false, executionId, variables = variables.snapshot(), error = signal.message)
                 is Signal.Return -> EngineResult(true, executionId, signal.value, variables.snapshot())
+                is Signal.Goto -> EngineResult(
+                    false,
+                    executionId,
+                    variables = variables.snapshot(),
+                    error = userText("engine.unknown_label", signal.label),
+                )
                 Signal.Break, Signal.Continue, Signal.Next -> EngineResult(true, executionId, variables = variables.snapshot())
             }
             trace(executionId, TraceKind.EXECUTION_END, if (result.success) userText("engine.execution_completed") else userText("engine.execution_failed", result.error.orEmpty()), automation, success = result.success)
@@ -86,6 +126,11 @@ class AutomationEngine(
         }
     }
 
+    private class EngineDebugContext(val observer: EngineDebugObserver?, val nextId: AtomicLong = AtomicLong()) :
+        AbstractCoroutineContextElement(Key) {
+        companion object Key : CoroutineContext.Key<EngineDebugContext>
+    }
+
     private suspend fun executeNodes(
         nodes: List<ActionNode>,
         executionId: ExecutionId,
@@ -94,13 +139,44 @@ class AutomationEngine(
         flow: Flow?,
         maxLoopIterations: Int,
     ): Signal {
-        for (node in nodes) {
+        val labels = nodes.mapIndexedNotNull { index, node ->
+            (node as? ActionNode.Label)?.name?.trim()?.takeIf(String::isNotBlank)?.let { it to index }
+        }.toMap()
+        var index = 0
+        var jumpCount = 0
+        while (index < nodes.size) {
             currentCoroutineContext().ensureActive()
+            val node = nodes[index]
+            val debugContext = currentCoroutineContext()[EngineDebugContext]
+            val observer = debugContext?.observer
+            val invocationId = debugContext?.nextId?.incrementAndGet() ?: 0L
+            observer?.beforeNode(invocationId, node, variables.snapshot())
             val start = System.currentTimeMillis()
             trace(executionId, TraceKind.NODE_START, userText("engine.node_start"), automation, flow, node.id)
-            val signal = executeNode(node, executionId, variables, automation, flow, maxLoopIterations)
-            trace(executionId, TraceKind.NODE_END, userText("engine.node_end"), automation, flow, node.id, success = signal !is Signal.Failure, durationMs = System.currentTimeMillis() - start)
+            val signal = try {
+                executeNode(node, executionId, variables, automation, flow, maxLoopIterations)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                observer?.afterNode(invocationId, node, variables.snapshot(), false, System.currentTimeMillis() - start)
+                throw error
+            }
+            val elapsed = System.currentTimeMillis() - start
+            observer?.afterNode(invocationId, node, variables.snapshot(), signal !is Signal.Failure, elapsed)
+            trace(executionId, TraceKind.NODE_END, userText("engine.node_end"), automation, flow, node.id, success = signal !is Signal.Failure, durationMs = elapsed)
+            if (signal is Signal.Goto) {
+                val target = labels[signal.label]
+                if (target != null) {
+                    if (++jumpCount > maxLoopIterations) {
+                        return Signal.Failure(userText("engine.loop_limit"))
+                    }
+                    index = target + 1
+                    continue
+                }
+                return signal
+            }
             if (signal != Signal.Next) return signal
+            index++
         }
         return Signal.Next
     }
@@ -160,7 +236,7 @@ class AutomationEngine(
                 Signal.Next
             }
             is ActionNode.ForEach -> {
-                val values = node.sourceVariable?.trim()?.takeIf { it.isNotEmpty() }?.let { sourceName ->
+                val values = node.sourceVariable?.takeIf { it.isNotBlank() }?.let { sourceName ->
                     (variables.get(sourceName) as? ConfigValue.ListValue)?.value
                         ?: return Signal.Failure(userText("feature.variable_not_list"))
                 } ?: node.values
@@ -213,6 +289,26 @@ class AutomationEngine(
                 else withTimeoutOrNull(node.timeoutMs) { awaitCondition() } ?: false
                 if (completed) Signal.Next else Signal.Failure(userText("engine.wait_until_timeout", node.timeoutMs))
             }
+            is ActionNode.WaitEvent -> {
+                if (node.events.isEmpty()) return Signal.Failure(userText("engine.wait_event_empty"))
+                if (!node.unlimited && node.timeoutMs <= 0L) {
+                    return Signal.Failure(userText("engine.wait_until_invalid"))
+                }
+                val waiter = eventWaiter
+                    ?: return Signal.Failure(userText("engine.wait_event_unavailable"))
+                val matched = waiter.await(
+                    events = node.events,
+                    variables = variables.snapshot(),
+                    timeoutMs = if (node.unlimited) null else node.timeoutMs,
+                    executionId = executionId,
+                    nodeId = node.id,
+                )
+                when {
+                    matched -> Signal.Next
+                    node.continueOnTimeout -> Signal.Next
+                    else -> Signal.Failure(userText("engine.wait_until_timeout", node.timeoutMs))
+                }
+            }
             is ActionNode.CallFlow -> {
                 val depth = currentCoroutineContext()[FlowDepth]?.value ?: 0
                 if (depth >= 64) return Signal.Failure(userText("engine.flow_depth"))
@@ -242,6 +338,8 @@ class AutomationEngine(
                     else -> Signal.Next
                 }
             }
+            is ActionNode.Label -> Signal.Next
+            is ActionNode.Goto -> Signal.Goto(node.label.trim())
             is ActionNode.Return -> Signal.Return(node.value.resolveVariables(variables))
             is ActionNode.Break -> Signal.Break
             is ActionNode.Continue -> Signal.Continue
@@ -288,6 +386,7 @@ class AutomationEngine(
         var lastFailure = userText("engine.action_failed", node.feature.typeId)
 
         for (attempt in 1..maxAttempts) {
+            var retrySafeOnFailure = false
             currentCoroutineContext().ensureActive()
             trace(executionId, TraceKind.ACTION, userText("engine.action_start", node.feature.typeId), automation, flow, node.id, node.feature.typeId)
 
@@ -307,6 +406,7 @@ class AutomationEngine(
                     result.success,
                 )
                 if (result.success) return Signal.Next
+                retrySafeOnFailure = result.retrySafeOnFailure
                 result.message ?: userText("engine.action_failed", node.feature.typeId)
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -340,7 +440,11 @@ class AutomationEngine(
             }
 
             lastFailure = failure
-            if (node.failurePolicy == ActionFailurePolicy.RETRY && attempt < maxAttempts) {
+            // Do not replay an ambiguous side effect, even if the rule has
+            // RETRY configured. An exception is also an unknown outcome.
+            if (node.failurePolicy == ActionFailurePolicy.RETRY &&
+                attempt < maxAttempts && retrySafeOnFailure
+            ) {
                 if (retryDelayMs > 0L) delay(retryDelayMs)
             } else {
                 break
@@ -361,6 +465,7 @@ class AutomationEngine(
         is PredicateNode.All -> predicate.children.all { evaluatePredicate(it, executionId, nodeId, variables) }
         is PredicateNode.Any -> predicate.children.any { evaluatePredicate(it, executionId, nodeId, variables) }
         is PredicateNode.None -> predicate.children.none { evaluatePredicate(it, executionId, nodeId, variables) }
+        is PredicateNode.Xor -> predicate.children.count { evaluatePredicate(it, executionId, nodeId, variables) } == 1
         is PredicateNode.Literal -> predicate.value
         is PredicateNode.Expression -> expressions.evaluateBoolean(predicate.expression, variables)
         is PredicateNode.Condition -> {
@@ -396,6 +501,7 @@ class AutomationEngine(
         data object Break : Signal
         data object Continue : Signal
         data class Return(val value: ConfigValue) : Signal
+        data class Goto(val label: String) : Signal
         data class Failure(val message: String) : Signal
     }
 

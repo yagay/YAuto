@@ -35,8 +35,6 @@ class AndroidControlFeaturePack(
     private val context = context.applicationContext
 
     override fun install(registry: FeatureRegistry) {
-        mediaVolume(registry)
-        vibration(registry)
         brightness(registry)
         sendIntent(registry)
         showNotification(registry)
@@ -44,66 +42,14 @@ class AndroidControlFeaturePack(
         forceStop(registry)
     }
 
-    private fun mediaVolume(registry: FeatureRegistry) {
-        registry.registerAction(
-            FeatureDescriptor(
-                FeatureId("android.audio.media_volume.set"), FeatureKind.ACTION,
-                "Set media volume", "Set the music/media stream volume by percentage",
-                FeatureCategory.AUDIO,
-                fields = listOf(
-                    FieldSchema.Number("percent", "Volume percent", true, min = 0.0, max = 100.0),
-                    FieldSchema.Toggle("showUi", "Show system volume UI"),
-                ),
-                keywords = setOf("volume", "media", "music"),
-                ownerPackId = id,
-            )
-        ) { feature, _ ->
-            runCatching {
-                val percent = (feature.config["percent"].numberOrNull() ?: 50.0).coerceIn(0.0, 100.0)
-                val audio = context.getSystemService(AudioManager::class.java)
-                val min = audio.getStreamMinVolume(AudioManager.STREAM_MUSIC)
-                val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                val value = (min + (max - min) * percent / 100.0).roundToInt().coerceIn(min, max)
-                val flags = if (feature.config.boolean("showUi")) AudioManager.FLAG_SHOW_UI else 0
-                audio.setStreamVolume(AudioManager.STREAM_MUSIC, value, flags)
-                ActionExecutionResult(true, ConfigValue.NumberValue(percent))
-            }.getOrElse { ActionExecutionResult(false, message = userText("feature.operation_failed", it.message ?: it.javaClass.simpleName)) }
-        }
-    }
-
-    private fun vibration(registry: FeatureRegistry) {
-        registry.registerAction(
-            FeatureDescriptor(
-                FeatureId("android.vibrate"), FeatureKind.ACTION,
-                "Vibrate", "Vibrate the device for a configurable duration and amplitude",
-                FeatureCategory.DEVICE,
-                fields = listOf(
-                    FieldSchema.Duration("durationMs", "Duration"),
-                    FieldSchema.Number("amplitude", "Amplitude (1-255)", min = 1.0, max = 255.0),
-                ),
-                keywords = setOf("vibrate", "haptic"),
-                ownerPackId = id,
-            )
-        ) { feature, _ ->
-            runCatching {
-                val duration = feature.config.long("durationMs", 300).coerceIn(1, 60_000)
-                val amplitude = (feature.config["amplitude"].numberOrNull()?.roundToInt() ?: VibrationEffect.DEFAULT_AMPLITUDE)
-                    .let { if (it == VibrationEffect.DEFAULT_AMPLITUDE) it else it.coerceIn(1, 255) }
-                val vibrator = context.getSystemService(VibratorManager::class.java).defaultVibrator
-                vibrator.vibrate(VibrationEffect.createOneShot(duration, amplitude))
-                ActionExecutionResult(true)
-            }.getOrElse { ActionExecutionResult(false, message = userText("feature.operation_failed", it.message ?: it.javaClass.simpleName)) }
-        }
-    }
-
     private fun brightness(registry: FeatureRegistry) {
         registry.registerAction(
             FeatureDescriptor(
                 FeatureId("android.display.brightness.set"), FeatureKind.ACTION,
-                "Set brightness", "Set manual brightness or enable automatic brightness",
+                "Set brightness", "Set manual brightness, enable or disable auto-brightness without changing the level, or toggle auto-brightness",
                 FeatureCategory.DISPLAY,
                 fields = listOf(
-                    FieldSchema.Choice("mode", "Mode", true, listOf("manual", "auto")),
+                    FieldSchema.Choice("mode", "Mode", true, listOf("manual", "auto", "manual_keep", "toggle_auto")),
                     FieldSchema.Number("percent", "Brightness percent", min = 0.0, max = 100.0),
                 ),
                 accessRequirements = setOf(AccessRequirement.WRITE_SETTINGS),
@@ -116,24 +62,47 @@ class AndroidControlFeaturePack(
             }
             runCatching {
                 when (feature.config.string("mode", "manual")) {
-                    "auto" -> Settings.System.putInt(
+                    "auto" -> check(Settings.System.putInt(
                         context.contentResolver,
                         Settings.System.SCREEN_BRIGHTNESS_MODE,
                         Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC,
-                    )
-                    else -> {
-                        val percent = (feature.config["percent"].numberOrNull() ?: 50.0).coerceIn(0.0, 100.0)
-                        Settings.System.putInt(
+                    )) { "Unable to enable automatic brightness" }
+                    "manual_keep" -> check(Settings.System.putInt(
+                        context.contentResolver,
+                        Settings.System.SCREEN_BRIGHTNESS_MODE,
+                        Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL,
+                    )) { "Unable to disable automatic brightness" }
+                    "toggle_auto" -> {
+                        val mode = Settings.System.getInt(
                             context.contentResolver,
                             Settings.System.SCREEN_BRIGHTNESS_MODE,
                             Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL,
                         )
-                        Settings.System.putInt(
+                        val next = if (mode == Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC) {
+                            Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
+                        } else {
+                            Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC
+                        }
+                        check(Settings.System.putInt(
+                            context.contentResolver,
+                            Settings.System.SCREEN_BRIGHTNESS_MODE,
+                            next,
+                        )) { "Unable to toggle automatic brightness" }
+                    }
+                    "manual" -> {
+                        val percent = (feature.config["percent"].numberOrNull() ?: 50.0).coerceIn(0.0, 100.0)
+                        check(Settings.System.putInt(
+                            context.contentResolver,
+                            Settings.System.SCREEN_BRIGHTNESS_MODE,
+                            Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL,
+                        )) { "Unable to set manual brightness mode" }
+                        check(Settings.System.putInt(
                             context.contentResolver,
                             Settings.System.SCREEN_BRIGHTNESS,
                             (255.0 * percent / 100.0).roundToInt().coerceIn(0, 255),
-                        )
+                        )) { "Unable to set brightness level" }
                     }
+                    else -> return@registerAction ActionExecutionResult(false)
                 }
                 ActionExecutionResult(true)
             }.getOrElse { ActionExecutionResult(false, message = userText("feature.operation_failed", it.message ?: it.javaClass.simpleName)) }
@@ -261,7 +230,10 @@ class AndroidControlFeaturePack(
                 FeatureId("android.app.force_stop"), FeatureKind.ACTION,
                 "Force stop app", "Force stop a package through Root or Shizuku",
                 FeatureCategory.APP,
-                fields = listOf(FieldSchema.AppPicker("package", "App / package", true)),
+                fields = listOf(
+                    FieldSchema.AppPicker("package", "App / package", true),
+                    FieldSchema.Number("userId", "Android user ID (optional)", min = 0.0, max = 99.0),
+                ),
                 capabilities = setOf(CapabilityIds.PRIVILEGED_SHELL),
                 keywords = setOf("force stop", "kill", "root", "shizuku"),
                 ownerPackId = id,
@@ -271,11 +243,15 @@ class AndroidControlFeaturePack(
             if (!PACKAGE_NAME.matches(packageName)) {
                 return@registerAction ActionExecutionResult(false, message = userText("feature.invalid_package_name"))
             }
+            val user = appUserArgument(feature.config) ?: return@registerAction ActionExecutionResult(false)
             val result = ctx.capabilities.execute(
                 CapabilityRequest(
                     capability = CapabilityIds.PRIVILEGED_SHELL,
                     operationId = "android.app.force_stop",
-                    payload = mapOf("command" to ConfigValue.StringValue("am force-stop $packageName")),
+                    payload = mapOf("command" to ConfigValue.StringValue(
+                        if (user == "current") "am force-stop $packageName"
+                        else "am force-stop --user $user $packageName"
+                    )),
                 )
             )
             ActionExecutionResult(result.success, result.value, result.message)

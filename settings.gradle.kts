@@ -11,6 +11,7 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        maven(url = "https://jitpack.io")
     }
 }
 
@@ -27,8 +28,9 @@ include(
     ":core:runtime",
     ":core:storage",
     ":core:importer",
-    // Standalone importer tests; the Android app does not depend on this module.
+    ":importer:macrodroid",
     ":importer:shortx",
+    ":importer:tasker",
     ":feature:standard",
     ":plugin:api",
     ":platform:android",

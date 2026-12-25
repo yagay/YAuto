@@ -14,6 +14,8 @@ import com.yagay.yauto.core.model.*
 import com.yagay.yauto.core.registry.*
 import com.yagay.yauto.ui.design.*
 import com.yagay.yauto.ui.design.R as TextR
+import com.yagay.yauto.ui.design.PageBackButton
+import com.yagay.yauto.ui.design.PageBackHandler
 import java.util.UUID
 
 private enum class MacroActionPhase { EVENT, ENTER, EXIT }
@@ -59,6 +61,9 @@ fun MacroAutomationEditorScreen(
     var actionPhase by remember { mutableStateOf(MacroActionPhase.EVENT) }
     var request by remember { mutableStateOf<MacroEditRequest?>(null) }
     var menu by remember { mutableStateOf<Pair<String, Int>?>(null) }
+    var quickTest by remember { mutableStateOf<Pair<FeatureRef, FeatureKind>?>(null) }
+    var macroTest by remember { mutableStateOf(false) }
+    var stepDebug by remember { mutableStateOf(false) }
     var treePhase by remember { mutableStateOf<MacroActionPhase?>(null) }
     var advanced by remember { mutableStateOf(false) }
     var variableEdit by remember { mutableStateOf<Pair<String?, String>?>(null) }
@@ -67,8 +72,30 @@ fun MacroAutomationEditorScreen(
     val loopLimit = policy.maxLoopIterations
     val unnamedAutomation = stringResource(TextR.string.automation_unnamed)
     val locale = currentEditorLocale()
+    val descriptorById = remember(descriptors) { descriptors.associateBy { it.id.value } }
+    val inheritedVariableNames = LocalEditorVariableNames.current
+    val editorVariableNames = remember(inheritedVariableNames, variables) {
+        inheritedVariableNames + variables.keys
+    }
 
-    fun save() {
+    fun navigateBack() {
+        when {
+            request != null -> request = null
+            treePhase != null -> treePhase = null
+            menu != null -> menu = null
+            quickTest != null -> quickTest = null
+            macroTest -> macroTest = false
+            stepDebug -> stepDebug = false
+            variableEdit != null -> variableEdit = null
+            else -> onBack()
+        }
+    }
+
+    PageBackHandler(onBack = ::navigateBack)
+
+    val draftId = remember(initial?.id) { initial?.id ?: AutomationId(UUID.randomUUID().toString()) }
+
+    fun currentDraft(): Automation {
         val simple = conditions.map { PredicateNode.Condition(it) }
         val predicate = when {
             preservedComplex != null && simple.isEmpty() -> preservedComplex
@@ -77,9 +104,8 @@ fun MacroAutomationEditorScreen(
             simple.size == 1 -> simple.single()
             else -> PredicateNode.All(simple)
         }
-        onSave(
-            Automation(
-                id = initial?.id ?: AutomationId(UUID.randomUUID().toString()),
+        return Automation(
+                id = draftId,
                 name = name.trim().ifBlank { unnamedAutomation },
                 enabled = enabled,
                 workspaceId = initial?.workspaceId,
@@ -92,8 +118,9 @@ fun MacroAutomationEditorScreen(
                 description = description.trim().ifBlank { null },
                 source = initial?.source,
             )
-        )
     }
+
+    fun save() = onSave(currentDraft())
 
     Scaffold(
         topBar = {
@@ -106,7 +133,7 @@ fun MacroAutomationEditorScreen(
                         )
                     )
                 },
-                navigationIcon = { TextButton(onClick = onBack) { androidx.compose.material3.Icon(painter = androidx.compose.ui.res.painterResource(com.yagay.yauto.ui.design.R.drawable.ic_back), contentDescription = androidx.compose.ui.res.stringResource(com.yagay.yauto.ui.design.R.string.icon_back)) } },
+                navigationIcon = { PageBackButton(onBack = ::navigateBack) },
                 actions = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(stringResource(TextR.string.automation_enabled), style = MaterialTheme.typography.labelMedium)
@@ -130,6 +157,26 @@ fun MacroAutomationEditorScreen(
                     label = { Text(stringResource(TextR.string.automation_name)) },
                     singleLine = true,
                 )
+            }
+
+            if (onEvent.isNotEmpty()) {
+                item {
+                    OutlinedButton(
+                        onClick = { stepDebug = true },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text(stringResource(TextR.string.debug_steps_open)) }
+                }
+            }
+
+            if (initial != null) {
+                item {
+                    OutlinedButton(
+                        onClick = { macroTest = true },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(TextR.string.feature_test_automation))
+                    }
+                }
             }
 
             item {
@@ -172,8 +219,8 @@ fun MacroAutomationEditorScreen(
                     }
                     activationItems.forEachIndexed { index, feature ->
                         MacroItemRow(
-                            title = featureTitle(feature, descriptors),
-                            subtitle = featureSummary(feature, descriptors),
+                            title = featureTitle(feature, descriptorById),
+                            subtitle = featureSummary(feature, descriptorById),
                             accent = if (kind == FeatureKind.EVENT) MacroPalette.Trigger else MacroPalette.State,
                             onClick = { request = MacroEditRequest(kind, index, feature) },
                             onMenu = { menu = (if (kind == FeatureKind.EVENT) "event" else "state") to index },
@@ -218,8 +265,8 @@ fun MacroAutomationEditorScreen(
                     nodes.forEachIndexed { index, node ->
                         val feature = (node as? ActionNode.Action)?.feature
                         MacroItemRow(
-                            title = feature?.let { featureTitle(it, descriptors) } ?: actionNodeTitle(node, flows),
-                            subtitle = feature?.let { featureSummary(it, descriptors) },
+                            title = feature?.let { featureTitle(it, descriptorById) } ?: actionNodeTitle(node, flows),
+                            subtitle = feature?.let { featureSummary(it, descriptorById) },
                             accent = MacroPalette.Action,
                             onClick = {
                                 if (feature != null) {
@@ -255,8 +302,8 @@ fun MacroAutomationEditorScreen(
                     }
                     conditions.forEachIndexed { index, feature ->
                         MacroItemRow(
-                            title = featureTitle(feature, descriptors),
-                            subtitle = featureSummary(feature, descriptors),
+                            title = featureTitle(feature, descriptorById),
+                            subtitle = featureSummary(feature, descriptorById),
                             accent = MacroPalette.Constraint,
                             onClick = { request = MacroEditRequest(FeatureKind.CONDITION, index, feature) },
                             onMenu = { menu = "condition" to index },
@@ -343,8 +390,9 @@ fun MacroAutomationEditorScreen(
         }
     }
 
-    request?.let { edit ->
-        MacroFeaturePickerDialog(
+    CompositionLocalProvider(LocalEditorVariableNames provides editorVariableNames) {
+        request?.let { edit ->
+            MacroFeaturePickerDialog(
             kind = edit.kind,
             descriptors = descriptors,
             initial = edit.initial,
@@ -362,90 +410,48 @@ fun MacroAutomationEditorScreen(
                 }
                 request = null
             },
-        )
+            )
+        }
     }
 
     menu?.let { (section, index) ->
-        val size = when {
-            section == "event" -> events.size
-            section == "state" -> states.size
-            section == "condition" -> conditions.size
-            section.startsWith("action:") -> when (MacroActionPhase.valueOf(section.substringAfter(':'))) {
-                MacroActionPhase.EVENT -> onEvent.size
-                MacroActionPhase.ENTER -> onEnter.size
-                MacroActionPhase.EXIT -> onExit.size
-            }
-            else -> 0
-        }
-        AlertDialog(
-            onDismissRequest = { menu = null },
-            title = { Text(stringResource(TextR.string.automation_item_operations)) },
-            text = {
-                Column {
-                    TextButton(
-                        enabled = index > 0,
-                        onClick = {
-                            when {
-                                section == "event" -> events = events.moveItem(index, index - 1)
-                                section == "state" -> states = states.moveItem(index, index - 1)
-                                section == "condition" -> conditions = conditions.moveItem(index, index - 1)
-                                section.startsWith("action:") -> when (
-                                    MacroActionPhase.valueOf(section.substringAfter(':'))
-                                ) {
-                                    MacroActionPhase.EVENT -> onEvent = onEvent.moveItem(index, index - 1)
-                                    MacroActionPhase.ENTER -> onEnter = onEnter.moveItem(index, index - 1)
-                                    MacroActionPhase.EXIT -> onExit = onExit.moveItem(index, index - 1)
-                                }
-                            }
-                            menu = null
-                        },
-                    ) { Text(stringResource(TextR.string.flow_move_up)) }
-                    TextButton(
-                        enabled = index < size - 1,
-                        onClick = {
-                            when {
-                                section == "event" -> events = events.moveItem(index, index + 1)
-                                section == "state" -> states = states.moveItem(index, index + 1)
-                                section == "condition" -> conditions = conditions.moveItem(index, index + 1)
-                                section.startsWith("action:") -> when (
-                                    MacroActionPhase.valueOf(section.substringAfter(':'))
-                                ) {
-                                    MacroActionPhase.EVENT -> onEvent = onEvent.moveItem(index, index + 1)
-                                    MacroActionPhase.ENTER -> onEnter = onEnter.moveItem(index, index + 1)
-                                    MacroActionPhase.EXIT -> onExit = onExit.moveItem(index, index + 1)
-                                }
-                            }
-                            menu = null
-                        },
-                    ) { Text(stringResource(TextR.string.flow_move_down)) }
-                    TextButton(
-                        onClick = {
-                            when {
-                                section == "event" -> events = events.removeItem(index)
-                                section == "state" -> states = states.removeItem(index)
-                                section == "condition" -> conditions = conditions.removeItem(index)
-                                section.startsWith("action:") -> when (
-                                    MacroActionPhase.valueOf(section.substringAfter(':'))
-                                ) {
-                                    MacroActionPhase.EVENT -> onEvent = onEvent.removeItem(index)
-                                    MacroActionPhase.ENTER -> onEnter = onEnter.removeItem(index)
-                                    MacroActionPhase.EXIT -> onExit = onExit.removeItem(index)
-                                }
-                            }
-                            menu = null
-                        },
-                    ) { Text(stringResource(TextR.string.common_delete)) }
-                }
+        AutomationItemOperationsDialog(
+            section = section,
+            index = index,
+            items = EditableAutomationSections(events, states, conditions, onEvent, onEnter, onExit),
+            onChange = { updated ->
+                events = updated.events
+                states = updated.states
+                conditions = updated.conditions
+                onEvent = updated.onEvent
+                onEnter = updated.onEnter
+                onExit = updated.onExit
+                menu = null
             },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = { menu = null }) { Text(stringResource(TextR.string.common_cancel)) }
+            onTest = { feature, kind ->
+                menu = null
+                quickTest = feature to kind
             },
+            onDismiss = { menu = null },
         )
     }
 
-    treePhase?.let { phase ->
-        val nodes = when (phase) {
+    quickTest?.let { (feature, kind) ->
+        FeatureQuickTestDialog(feature, kind) { quickTest = null }
+    }
+    if (stepDebug) {
+        EngineDebugDialog(
+            automation = currentDraft(),
+            onDismiss = { stepDebug = false },
+        )
+    }
+    if (macroTest && initial != null) {
+        SavedAutomationTestDialog(initial.id.value) { macroTest = false }
+    }
+
+    CompositionLocalProvider(LocalEditorVariableNames provides editorVariableNames) {
+        treePhase?.let { phase ->
+            val nodes = when (phase) {
             MacroActionPhase.EVENT -> onEvent
             MacroActionPhase.ENTER -> onEnter
             MacroActionPhase.EXIT -> onExit
@@ -470,7 +476,8 @@ fun MacroAutomationEditorScreen(
                 }
                 treePhase = null
             },
-        )
+            )
+        }
     }
 
     variableEdit?.let { (oldName, oldValue) ->
@@ -520,89 +527,4 @@ fun MacroAutomationEditorScreen(
     }
 }
 
-@Composable
-private fun EmptyHint(text: String) {
-    Box(Modifier.fillMaxWidth().padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
-        Text(
-            text,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.bodyMedium,
-        )
-    }
-}
 
-@Composable
-private fun featureTitle(feature: FeatureRef, descriptors: List<FeatureDescriptor>): String =
-    descriptors.firstOrNull { it.id.value == feature.typeId }?.let { localizedFeatureTitle(it) } ?: feature.typeId
-
-@Composable
-private fun featureSummary(feature: FeatureRef, descriptors: List<FeatureDescriptor>): String {
-    val descriptor = descriptors.firstOrNull { it.id.value == feature.typeId }
-    val items = feature.config.entries
-        .filterNot { it.key.startsWith("source.") }
-        .take(3)
-        .map { entry ->
-            val field = descriptor?.fields?.firstOrNull { it.key == entry.key }
-            val label = if (descriptor != null && field != null) {
-                localizedFieldLabelShared(descriptor.id.value, field)
-            } else {
-                entry.key
-            }
-            val value = localizedEditorFieldValue(descriptor?.id?.value, field, entry.value)
-            stringResource(TextR.string.flow_config_entry_format, label, value)
-        }
-    return localizedList(items)
-}
-
-@Composable
-private fun actionNodeTitle(node: ActionNode, flows: List<Flow>): String = when (node) {
-    is ActionNode.Action -> node.feature.typeId
-    is ActionNode.If -> stringResource(TextR.string.node_if)
-    is ActionNode.Switch -> stringResource(TextR.string.node_switch)
-    is ActionNode.Repeat -> stringResource(TextR.string.node_repeat_format, node.times)
-    is ActionNode.While -> stringResource(TextR.string.node_while)
-    is ActionNode.DoWhile -> stringResource(TextR.string.tree_do_while)
-    is ActionNode.WaitUntil -> stringResource(TextR.string.tree_wait_until)
-    is ActionNode.ForEach -> stringResource(TextR.string.node_foreach)
-    is ActionNode.Parallel -> stringResource(TextR.string.node_parallel)
-    is ActionNode.Try -> stringResource(TextR.string.node_try)
-    is ActionNode.CallFlow -> stringResource(
-        TextR.string.node_call_flow_format,
-        flows.firstOrNull { it.id == node.flowId }?.name ?: node.flowId.value,
-    )
-    is ActionNode.Return -> stringResource(TextR.string.node_return)
-    is ActionNode.Break -> stringResource(TextR.string.node_break)
-    is ActionNode.Continue -> stringResource(TextR.string.node_continue)
-}
-
-private fun <T> List<T>.moveItem(from: Int, to: Int): List<T> {
-    if (from !in indices || to !in indices || from == to) return this
-    return toMutableList().apply { add(to, removeAt(from)) }
-}
-
-private fun <T> List<T>.removeItem(index: Int): List<T> =
-    if (index !in indices) this else toMutableList().apply { removeAt(index) }
-
-private fun List<FeatureRef>.upsertFeature(index: Int?, feature: FeatureRef): List<FeatureRef> =
-    if (index == null || index !in indices) this + feature
-    else toMutableList().apply { this[index] = feature }
-
-private fun List<ActionNode>.upsertActionFeature(index: Int?, feature: FeatureRef): List<ActionNode> =
-    if (index == null || index !in indices) {
-        this + ActionNode.Action(NodeId(UUID.randomUUID().toString()), feature)
-    } else {
-        toMutableList().apply {
-            val old = this[index] as? ActionNode.Action
-            this[index] = old?.copy(feature = feature)
-                ?: ActionNode.Action(NodeId(UUID.randomUUID().toString()), feature)
-        }
-    }
-
-private fun simpleConditions(node: PredicateNode?): List<FeatureRef>? = when (node) {
-    null -> emptyList()
-    is PredicateNode.Condition -> listOf(node.feature)
-    is PredicateNode.All -> node.children
-        .mapNotNull { (it as? PredicateNode.Condition)?.feature }
-        .takeIf { it.size == node.children.size }
-    else -> null
-}

@@ -2,6 +2,7 @@ package com.yagay.yauto.importer.macrodroid
 
 import com.yagay.yauto.core.importer.SourceFeatureKind
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class MacroDroidFeatureSuggestionsTest {
@@ -17,10 +18,10 @@ class MacroDroidFeatureSuggestionsTest {
         assertEquals("android.tts.speak", mapper.targetId("SpeakTextAction", SourceFeatureKind.ACTION))
         assertEquals("android.screen.wake", mapper.targetId("ScreenOnAction", SourceFeatureKind.ACTION))
         assertEquals("android.input.keyevent", mapper.targetId("InputKeyEventAction", SourceFeatureKind.ACTION))
-        assertEquals("android.screenshot.capture", mapper.targetId("TakeScreenshotAction", SourceFeatureKind.ACTION))
+        assertEquals("android.screen.screenshot", mapper.targetId("TakeScreenshotAction", SourceFeatureKind.ACTION))
         assertEquals("android.media.transport", mapper.targetId("ControlMediaAction", SourceFeatureKind.ACTION))
         assertEquals("android.alarm.set", mapper.targetId("SetAlarmClockAction", SourceFeatureKind.ACTION))
-        assertEquals("android.calendar.event.add", mapper.targetId("AddCalendarEntryAction", SourceFeatureKind.ACTION))
+        assertEquals("android.calendar.event.insert", mapper.targetId("AddCalendarEntryAction", SourceFeatureKind.ACTION))
         assertEquals("android.app.data.clear", mapper.targetId("ClearAppDataAction", SourceFeatureKind.ACTION))
         assertEquals("android.app.background.kill", mapper.targetId("KillBackgroundAppAction", SourceFeatureKind.ACTION))
         assertEquals("android.app.enabled.set", mapper.targetId("DisableAppAction", SourceFeatureKind.ACTION))
@@ -66,4 +67,18 @@ class MacroDroidFeatureSuggestionsTest {
     @Test fun `existing mappings still fall through to original mapper`() {
         assertEquals("core.delay", MacroDroidFeatureSuggestions.mapper.targetId("PauseAction", SourceFeatureKind.ACTION))
     }
+    @Test fun `screen OCR and Spotify triggers cannot silently become generic events`() {
+        val mapper = MacroDroidFeatureSuggestions.mapper
+        assertEquals("android.event.screenshot_content", mapper.targetId("ScreenshotContentTrigger", SourceFeatureKind.EVENT))
+        assertEquals("android.event.spotify", mapper.targetId("SpotifyTrigger", SourceFeatureKind.EVENT))
+        assertEquals(
+            "android.event.screen_text_appeared",
+            mapper.targetId("ScreenTextAppearedTrigger", SourceFeatureKind.EVENT),
+        )
+        assertEquals(
+            "android.event.media_track_changed",
+            mapper.targetId("MediaTrackChangedTrigger", SourceFeatureKind.EVENT),
+        )
+    }
+
 }

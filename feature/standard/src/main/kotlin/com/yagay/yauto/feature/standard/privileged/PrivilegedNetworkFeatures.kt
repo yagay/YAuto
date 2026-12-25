@@ -14,6 +14,7 @@ internal object PrivilegedNetworkFeatures {
             "Wi-Fi",
             "Turn Wi-Fi on or off using Android's svc/cmd Wi-Fi service",
             "svc wifi",
+            "wifi_on",
             setOf("wifi", "wi-fi", "network"),
         ),
         toggleFeature(
@@ -21,6 +22,7 @@ internal object PrivilegedNetworkFeatures {
             "Mobile data",
             "Turn mobile data connectivity on or off using Android's phone service",
             "svc data",
+            "mobile_data",
             setOf("mobile data", "cellular", "data"),
         ),
         toggleFeature(
@@ -28,6 +30,7 @@ internal object PrivilegedNetworkFeatures {
             "Bluetooth",
             "Turn Bluetooth on or off using Android's Bluetooth manager shell command",
             "svc bluetooth",
+            "bluetooth_on",
             setOf("bluetooth", "bt"),
         ),
         toggleFeature(
@@ -35,6 +38,7 @@ internal object PrivilegedNetworkFeatures {
             "NFC",
             "Turn NFC on or off using Android's NFC service",
             "svc nfc",
+            "nfc_on",
             setOf("nfc", "near field communication"),
         ),
         privilegedCommandFeature(
@@ -58,12 +62,19 @@ internal object PrivilegedNetworkFeatures {
                 "Location services",
                 "Turn the Android master location switch on or off for the current user",
                 FeatureCategory.DEVICE,
-                fields = listOf(FieldSchema.Toggle("enabled", "Enabled")),
+                fields = listOf(
+                    FieldSchema.Toggle("enabled", "Enabled"),
+                    FieldSchema.Toggle("toggleCurrent", "Toggle current state"),
+                ),
                 keywords = setOf("location", "gps", "location services"),
                 behaviors = mapOf("enabled" to FieldBehavior(defaultValue = ConfigValue.BooleanValue(true))),
             )
         ) { feature, _ ->
-            "cmd location set-location-enabled ${feature.config.boolean("enabled", true)}"
+            if (feature.config.boolean("toggleCurrent")) {
+                """state=${'$'}(cmd location is-location-enabled); case "${'$'}state" in true) cmd location set-location-enabled false ;; false) cmd location set-location-enabled true ;; *) echo "Location state unavailable" >&2; exit 1 ;; esac"""
+            } else {
+                "cmd location set-location-enabled ${feature.config.boolean("enabled", true)}"
+            }
         },
     )
 
@@ -72,6 +83,7 @@ internal object PrivilegedNetworkFeatures {
         title: String,
         description: String,
         commandPrefix: String,
+        stateKey: String,
         keywords: Set<String>,
     ): FeatureDefinition = privilegedCommandFeature(
         privilegedDescriptor(
@@ -79,11 +91,18 @@ internal object PrivilegedNetworkFeatures {
             title,
             description,
             FeatureCategory.NETWORK,
-            fields = listOf(FieldSchema.Toggle("enabled", "Enabled")),
+            fields = listOf(
+                FieldSchema.Toggle("enabled", "Enabled"),
+                FieldSchema.Toggle("toggleCurrent", "Toggle current state"),
+            ),
             keywords = keywords,
             behaviors = mapOf("enabled" to FieldBehavior(defaultValue = ConfigValue.BooleanValue(true))),
         )
     ) { feature, _ ->
-        "$commandPrefix ${if (feature.config.boolean("enabled", true)) "enable" else "disable"}"
+        if (feature.config.boolean("toggleCurrent")) {
+            """state=${'$'}(settings get global $stateKey); case "${'$'}state" in 1) $commandPrefix disable ;; 0) $commandPrefix enable ;; *) echo "State for $stateKey unavailable" >&2; exit 1 ;; esac"""
+        } else {
+            "$commandPrefix ${if (feature.config.boolean("enabled", true)) "enable" else "disable"}"
+        }
     }
 }

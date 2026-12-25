@@ -5,6 +5,7 @@ import com.yagay.yauto.core.engine.AutomationEngine
 import com.yagay.yauto.core.engine.AutomationPhase
 import com.yagay.yauto.core.engine.EngineResult
 import com.yagay.yauto.core.engine.FlowResolver
+import com.yagay.yauto.core.engine.RuntimeEventWaiter
 import com.yagay.yauto.core.engine.SimpleExpressionEngine
 import com.yagay.yauto.core.logging.ExecutionTracer
 import com.yagay.yauto.core.logging.TraceEvent
@@ -22,8 +23,8 @@ import com.yagay.yauto.core.registry.PersistentVariableControl
 import com.yagay.yauto.core.registry.VariableAccess
 import com.yagay.yauto.core.storage.WorkspaceData
 import com.yagay.yauto.core.storage.WorkspaceRepository
+import com.yagay.yauto.core.storage.WorkspaceMutationRepository
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -54,12 +55,47 @@ class AutomationRuntime(
     private val capabilities: CapabilityClient,
     private val tracer: ExecutionTracer,
 ) : AutomationControl, PersistentVariableControl {
-    private val activeStates = ConcurrentHashMap<String, Boolean>()
-    private val locks = ConcurrentHashMap<String, Mutex>()
-    private val evaluationLocks = ConcurrentHashMap<String, Mutex>()
-    private val runningExecutions = ConcurrentHashMap<String, MutableSet<Job>>()
+    /** Shared engine configuration for scheduled runs and interactive debugging. */
+    suspend fun createDebugEngine(): AutomationEngine {
+        val flows = workspaceRepository.load().flows.associateBy { it.id }
+        return createExecutionEngine(flows)
+    }
+
+    private fun createExecutionEngine(flows: Map<FlowId, Flow>): AutomationEngine =
+        AutomationEngine(
+            registry = registry,
+            capabilities = capabilities,
+            tracer = tracer,
+            flowResolver = FlowResolver { id -> flows[id] },
+            eventWaiter = RuntimeEventWaiter { events, baseVariables, timeoutMs, waitExecutionId, nodeId ->
+                waitForRuntimeEvent(
+                    events = events,
+                    baseVariables = baseVariables,
+                    timeoutMs = timeoutMs,
+                    executionId = waitExecutionId,
+                    nodeId = nodeId,
+                )
+            },
+        )
+
+    private val eventState = RuntimeEventState()
+    private val executionJobs = ExecutionJobRegistry()
+    private val conflictCoordinator = RuntimeConflictCoordinator(executionJobs)
+    private val eventWaitRegistry = RuntimeEventWaitRegistry()
     private val workspaceMutationLock = Mutex()
+    private val lastRunStore = RuntimeLastRunStore(workspaceRepository, workspaceMutationLock)
+    private val persistentVariableStore = RuntimeVariableStore(workspaceRepository, workspaceMutationLock)
     private val expressions = SimpleExpressionEngine()
+
+    /** Shared transaction boundary for runtime controls and persistent metadata. */
+    private suspend fun updateWorkspace(transform: (WorkspaceData) -> WorkspaceData): WorkspaceData =
+        if (workspaceRepository is WorkspaceMutationRepository) workspaceRepository.update(transform)
+        else workspaceMutationLock.withLock {
+            val updated = transform(workspaceRepository.load())
+            workspaceRepository.save(updated)
+            updated
+        }
+
 
     suspend fun dispatch(event: RuntimeEvent, statesOnly: Boolean = false): RuntimeDispatchResult = coroutineScope {
         val dispatchId = ExecutionId(UUID.randomUUID().toString())
@@ -73,28 +109,38 @@ class AutomationRuntime(
                 attributes = event.payload.mapValues { (_, value) -> value.asTraceText() },
             )
         )
+        notifyEventWaiters(event)
 
         val workspace = workspaceRepository.load()
+        if (!workspace.runtimeEnabled && event.typeId != "core.event.runtime_enabled_changed") {
+            return@coroutineScope RuntimeDispatchResult(dispatchId, event, emptyList())
+        }
         val flows = workspace.flows.associateBy { it.id }
         val runs = mutableListOf<RuntimeAutomationRun>()
         val callStack = currentCoroutineContext()[AutomationCallStack]?.ids.orEmpty()
 
-        for (automation in workspace.automations.filter { it.enabled && it.id.value !in callStack }) {
-            if (statesOnly && automation.activation.states.isEmpty()) continue
+        for (automation in RuntimeEventDispatchPolicy.eligible(workspace, callStack, statesOnly)) {
             try {
-                val variables = MapVariableAccess(buildMap {
-                    workspace.globalVariables.forEach { (key, value) -> put(key, ConfigValue.StringValue(value)) }
-                    putAll(workspace.persistentVariables)
-                    putAll(automation.variables)
-                    event.payload.forEach { (key, value) -> put("event.$key", value) }
-                    put("event.type", ConfigValue.StringValue(event.typeId))
-                    put("event.source", ConfigValue.StringValue(event.source))
-                })
+                val variables = MapVariableAccess(RuntimeEventContext.variables(workspace, automation.variables, event))
 
-                val phases = evaluationLocks.getOrPut(automation.id.value) { Mutex() }.withLock {
-                    val eventMatches = !statesOnly && automation.activation.events.any {
-                        matchEvent(it, event, variables, dispatchId)
+                val phases = eventState.withEvaluationLock(automation.id.value) {
+                    var matchedEventFeature: FeatureRef? = null
+                    val eventMatches = if (statesOnly) {
+                        false
+                    } else {
+                        for (candidate in automation.activation.events) {
+                            if (!RuntimeTriggerPolicy.enabled(workspace, automation, candidate)) continue
+                            if (matchEvent(candidate, event, variables, dispatchId)) {
+                                matchedEventFeature = candidate
+                                break
+                            }
+                        }
+                        matchedEventFeature != null
                     }
+                    matchedEventFeature
+                        ?.config
+                        ?.get("tag")
+                        ?.let { tag -> variables.set("event.fact_tag", tag) }
 
                     val stateful = automation.activation.states.isNotEmpty()
                     val statesMatch = automation.activation.states.all { state ->
@@ -123,18 +169,11 @@ class AutomationRuntime(
                         evaluatePredicate(it, variables, dispatchId, automation.id)
                     } ?: true
                     val gateOpen = statesMatch && conditionMatches
-                    val wasActive = activeStates[automation.id.value] ?: false
+                    val wasActive = eventState.isActive(automation.id.value)
 
-                    buildList {
-                        if (stateful) {
-                            if (gateOpen && !wasActive) add(AutomationPhase.ENTER)
-                            if (gateOpen && eventMatches) add(AutomationPhase.EVENT)
-                            if (!gateOpen && wasActive) add(AutomationPhase.EXIT)
-                            activeStates[automation.id.value] = gateOpen
-                        } else if (eventMatches && conditionMatches) {
-                            add(AutomationPhase.EVENT)
-                        }
-                    }
+                    val phases = RuntimeEventDispatchPolicy.phases(stateful, gateOpen, wasActive, eventMatches, conditionMatches)
+                    if (stateful) eventState.setActive(automation.id.value, gateOpen)
+                    phases
                 }
 
                 if (phases.isNotEmpty()) {
@@ -169,9 +208,9 @@ class AutomationRuntime(
         val trimmed = target.trim()
         if (trimmed.isEmpty()) return ActionExecutionResult(false, message = userText("runtime.automation_target_required"))
         val workspace = workspaceRepository.load()
-        val automation = resolveAutomation(workspace, trimmed)
+        val automation = RuntimeSelectionPolicy.resolveAutomation(workspace, trimmed)
             ?: return ActionExecutionResult(false, message = userText("runtime.automation_not_found", trimmed))
-        if (!automation.enabled && !allowDisabled) {
+        if ((!automation.enabled || !RuntimeSelectionPolicy.categoryEnabled(automation.category, workspace.disabledCategories)) && !allowDisabled) {
             return ActionExecutionResult(false, message = userText("runtime.automation_disabled", automation.name))
         }
 
@@ -199,124 +238,245 @@ class AutomationRuntime(
         return ActionExecutionResult(result.success, result.returnValue, result.error)
     }
 
-    override suspend fun setEnabled(target: String, mode: AutomationEnableMode): ActionExecutionResult =
-        workspaceMutationLock.withLock {
-            val trimmed = target.trim()
-            if (trimmed.isEmpty()) return@withLock ActionExecutionResult(false, message = userText("runtime.automation_target_required"))
-            val workspace = workspaceRepository.load()
-            val automation = resolveAutomation(workspace, trimmed)
-                ?: return@withLock ActionExecutionResult(false, message = userText("runtime.automation_not_found", trimmed))
-            val enabled = when (mode) {
-                AutomationEnableMode.ENABLE -> true
-                AutomationEnableMode.DISABLE -> false
-                AutomationEnableMode.TOGGLE -> !automation.enabled
-            }
-            if (enabled != automation.enabled) {
-                workspaceRepository.save(
+    override suspend fun setEnabled(
+        target: String,
+        mode: AutomationEnableMode,
+    ): ActionExecutionResult {
+        val trimmed = target.trim()
+        if (trimmed.isEmpty()) {
+            return ActionExecutionResult(false, message = userText("runtime.automation_target_required"))
+        }
+        var changedAutomation: Automation? = null
+        var newEnabled = false
+        var result = ActionExecutionResult(false, message = userText("runtime.automation_not_found", trimmed))
+        updateWorkspace { workspace ->
+            val automation = RuntimeSelectionPolicy.resolveAutomation(workspace, trimmed)
+            if (automation == null) workspace else {
+                newEnabled = when (mode) {
+                    AutomationEnableMode.ENABLE -> true
+                    AutomationEnableMode.DISABLE -> false
+                    AutomationEnableMode.TOGGLE -> !automation.enabled
+                }
+                result = ActionExecutionResult(true, ConfigValue.BooleanValue(newEnabled))
+                if (newEnabled == automation.enabled) workspace else {
+                    changedAutomation = automation
                     workspace.copy(
                         automations = workspace.automations.map {
-                            if (it.id == automation.id) it.copy(enabled = enabled) else it
-                        }
+                            if (it.id == automation.id) it.copy(enabled = newEnabled) else it
+                        },
                     )
-                )
-                if (!enabled) {
-                    cancelJobs(automation.id.value)
-                    resetState(automation.id)
                 }
             }
-            ActionExecutionResult(true, ConfigValue.BooleanValue(enabled))
         }
+        changedAutomation?.let { automation ->
+            if (!newEnabled) {
+                executionJobs.cancel(automation.id.value)
+                resetState(automation.id)
+            }
+            dispatch(
+                RuntimeEvent(
+                    typeId = "core.event.automation_enabled_changed",
+                    payload = mapOf(
+                        "automationId" to ConfigValue.StringValue(automation.id.value),
+                        "automationName" to ConfigValue.StringValue(automation.name),
+                        "enabled" to ConfigValue.BooleanValue(newEnabled),
+                    ),
+                    source = "runtime.automation_control",
+                )
+            )
+        }
+        return result
+    }
 
     override suspend fun cancel(target: String): ActionExecutionResult {
         val trimmed = target.trim()
         if (trimmed.isEmpty()) return ActionExecutionResult(false, message = userText("runtime.automation_target_required"))
         val workspace = workspaceRepository.load()
-        val automation = resolveAutomation(workspace, trimmed)
+        val automation = RuntimeSelectionPolicy.resolveAutomation(workspace, trimmed)
             ?: return ActionExecutionResult(false, message = userText("runtime.automation_not_found", trimmed))
         val stack = currentCoroutineContext()[AutomationCallStack]?.ids.orEmpty()
         if (automation.id.value in stack) {
             return ActionExecutionResult(false, message = userText("runtime.automation_cancel_self", automation.name))
         }
-        val cancelled = cancelJobs(automation.id.value)
+        val cancelled = executionJobs.cancel(automation.id.value)
         return ActionExecutionResult(true, ConfigValue.BooleanValue(cancelled))
     }
 
     override suspend fun isEnabled(target: String): Boolean? {
         val trimmed = target.trim()
         if (trimmed.isEmpty()) return null
-        return resolveAutomation(workspaceRepository.load(), trimmed)?.enabled
+        return RuntimeSelectionPolicy.resolveAutomation(workspaceRepository.load(), trimmed)?.enabled
     }
 
-    override suspend fun get(name: String): ConfigValue? {
-        val key = name.trim()
-        if (key.isEmpty()) return null
-        val workspace = workspaceRepository.load()
-        return workspace.persistentVariables[key]
-            ?: workspace.globalVariables[key]?.let(ConfigValue::StringValue)
+    override suspend fun isRunning(target: String): Boolean? {
+        val trimmed = target.trim()
+        if (trimmed.isEmpty()) return null
+        val automation = RuntimeSelectionPolicy.resolveAutomation(workspaceRepository.load(), trimmed) ?: return null
+        return executionJobs.isRunning(automation.id.value)
     }
+
+    override suspend fun setRuntimeEnabled(mode: AutomationEnableMode): ActionExecutionResult {
+        var previous = true
+        var enabled = true
+        updateWorkspace { workspace ->
+            previous = workspace.runtimeEnabled
+            enabled = when (mode) {
+                AutomationEnableMode.ENABLE -> true
+                AutomationEnableMode.DISABLE -> false
+                AutomationEnableMode.TOGGLE -> !workspace.runtimeEnabled
+            }
+            if (previous == enabled) workspace else workspace.copy(runtimeEnabled = enabled)
+        }
+        if (previous != enabled) {
+            if (!enabled) {
+                executionJobs.cancelAll()
+                eventState.reset()
+            }
+            dispatch(
+                RuntimeEvent(
+                    typeId = "core.event.runtime_enabled_changed",
+                    payload = mapOf("enabled" to ConfigValue.BooleanValue(enabled)),
+                    source = "runtime.master_control",
+                )
+            )
+        }
+        return ActionExecutionResult(true, ConfigValue.BooleanValue(enabled))
+    }
+
+    override suspend fun isRuntimeEnabled(): Boolean = workspaceRepository.load().runtimeEnabled
+
+    override suspend fun setTriggerEnabled(
+        automation: String,
+        triggerType: String,
+        tag: String,
+        mode: AutomationEnableMode,
+    ): ActionExecutionResult {
+        val target = automation.trim()
+        val type = triggerType.trim()
+        val triggerTag = tag.trim()
+        if (target.isEmpty() || (type.isEmpty() && triggerTag.isEmpty())) {
+            return ActionExecutionResult(false, message = userText("runtime.trigger_target_required"))
+        }
+        var result = ActionExecutionResult(false, message = userText("runtime.automation_not_found", target))
+        updateWorkspace { workspace ->
+            val resolved = RuntimeSelectionPolicy.resolveAutomation(workspace, target)
+            if (resolved == null) workspace else {
+                val candidates = resolved.activation.events.filter { feature ->
+                    (type.isBlank() || feature.typeId == type || feature.config["source.type"]?.asTraceText() == type) &&
+                        (triggerTag.isBlank() || feature.config.string("tag") == triggerTag)
+                }
+                if (candidates.isEmpty()) {
+                    result = ActionExecutionResult(false, message = userText("runtime.trigger_not_found"))
+                    workspace
+                } else {
+                    val keys = candidates.map { RuntimeTriggerPolicy.key(resolved, it) }.toSet()
+                    val currentlyEnabled = keys.any { it !in workspace.disabledTriggerKeys }
+                    val enable = when (mode) {
+                        AutomationEnableMode.ENABLE -> true
+                        AutomationEnableMode.DISABLE -> false
+                        AutomationEnableMode.TOGGLE -> !currentlyEnabled
+                    }
+                    val disabled = if (enable) workspace.disabledTriggerKeys - keys
+                        else workspace.disabledTriggerKeys + keys
+                    result = ActionExecutionResult(true, ConfigValue.BooleanValue(enable))
+                    workspace.copy(disabledTriggerKeys = disabled)
+                }
+            }
+        }
+        return result
+    }
+
+    override suspend fun isTriggerEnabled(
+        automation: String,
+        triggerType: String,
+        tag: String,
+    ): Boolean? {
+        val workspace = workspaceRepository.load()
+        val resolved = RuntimeSelectionPolicy.resolveAutomation(workspace, automation.trim()) ?: return null
+        val type = triggerType.trim()
+        val triggerTag = tag.trim()
+        val candidates = resolved.activation.events.filter { feature ->
+            (type.isBlank() || feature.typeId == type || feature.config["source.type"]?.asTraceText() == type) &&
+                (triggerTag.isBlank() || feature.config.string("tag") == triggerTag)
+        }
+        if (candidates.isEmpty()) return null
+        return candidates.any { RuntimeTriggerPolicy.key(resolved, it) !in workspace.disabledTriggerKeys }
+    }
+
+    override suspend fun setCategoryEnabled(
+        category: String,
+        mode: AutomationEnableMode,
+    ): ActionExecutionResult {
+        val name = category.trim()
+        if (name.isEmpty()) return ActionExecutionResult(false)
+        var previouslyEnabled = true
+        var enabled = true
+        var affectedIds = emptyList<AutomationId>()
+        updateWorkspace { workspace ->
+            previouslyEnabled = name !in workspace.disabledCategories
+            enabled = when (mode) {
+                AutomationEnableMode.ENABLE -> true
+                AutomationEnableMode.DISABLE -> false
+                AutomationEnableMode.TOGGLE -> !previouslyEnabled
+            }
+            if (enabled == previouslyEnabled) workspace else {
+                if (!enabled) affectedIds = workspace.automations
+                    .filter { it.category?.trim() == name }.map { it.id }
+                val disabled = if (enabled) workspace.disabledCategories - name
+                    else workspace.disabledCategories + name
+                workspace.copy(disabledCategories = disabled)
+            }
+        }
+        if (previouslyEnabled != enabled) {
+            if (!enabled) affectedIds.forEach {
+                executionJobs.cancel(it.value)
+                resetState(it)
+            }
+            dispatch(
+                RuntimeEvent(
+                    typeId = "core.event.category_enabled_changed",
+                    payload = mapOf(
+                        "category" to ConfigValue.StringValue(name),
+                        "enabled" to ConfigValue.BooleanValue(enabled),
+                    ),
+                    source = "runtime.category",
+                )
+            )
+        }
+        return ActionExecutionResult(true, ConfigValue.BooleanValue(enabled))
+    }
+
+    override suspend fun isCategoryEnabled(category: String): Boolean? {
+        val name = category.trim()
+        if (name.isEmpty()) return null
+        return name !in workspaceRepository.load().disabledCategories
+    }
+
+    override suspend fun lastRunEpochMs(target: String): Long? {
+        val trimmed = target.trim()
+        if (trimmed.isEmpty()) return null
+        val workspace = workspaceRepository.load()
+        val automation = RuntimeSelectionPolicy.resolveAutomation(workspace, trimmed) ?: return null
+        return lastRunStore.get(automation.id)
+    }
+
+    override suspend fun get(name: String): ConfigValue? = persistentVariableStore.get(name)
 
     override suspend fun set(name: String, value: ConfigValue): PersistentVariableChange {
-        val key = name.trim()
-        if (key.isEmpty()) return PersistentVariableChange(false, key)
-        val change = workspaceMutationLock.withLock {
-            val workspace = workspaceRepository.load()
-            val previous = workspace.persistentVariables[key]
-                ?: workspace.globalVariables[key]?.let(ConfigValue::StringValue)
-            if (previous != value) {
-                workspaceRepository.save(
-                    workspace.copy(
-                        globalVariables = workspace.globalVariables - key,
-                        persistentVariables = workspace.persistentVariables + (key to value),
-                    )
-                )
-            }
-            PersistentVariableChange(true, key, previous, value)
-        }
-        if (change.previous != change.current) dispatch(variableChangedEvent(change))
+        val change = persistentVariableStore.set(name, value)
+        if (change.success && change.previous != change.current) dispatch(variableChangedEvent(change))
         return change
     }
 
     override suspend fun clear(name: String): PersistentVariableChange {
-        val key = name.trim()
-        if (key.isEmpty()) return PersistentVariableChange(false, key)
-        val change = workspaceMutationLock.withLock {
-            val workspace = workspaceRepository.load()
-            val previous = workspace.persistentVariables[key]
-                ?: workspace.globalVariables[key]?.let(ConfigValue::StringValue)
-            if (previous != null) {
-                workspaceRepository.save(
-                    workspace.copy(
-                        globalVariables = workspace.globalVariables - key,
-                        persistentVariables = workspace.persistentVariables - key,
-                    )
-                )
-            }
-            PersistentVariableChange(true, key, previous, null)
-        }
-        if (change.previous != null) dispatch(variableChangedEvent(change))
+        val change = persistentVariableStore.clear(name)
+        if (change.success && change.previous != null) dispatch(variableChangedEvent(change))
         return change
     }
 
     fun resetState(automationId: AutomationId? = null) {
-        if (automationId == null) activeStates.clear() else activeStates.remove(automationId.value)
+        eventState.reset(automationId?.value)
     }
-
-    private fun variableChangedEvent(change: PersistentVariableChange): RuntimeEvent = RuntimeEvent(
-        typeId = "core.event.variable_changed",
-        payload = mapOf(
-            "name" to ConfigValue.StringValue(change.name),
-            "previous" to (change.previous ?: ConfigValue.NullValue),
-            "current" to (change.current ?: ConfigValue.NullValue),
-            "change" to ConfigValue.StringValue(
-                when {
-                    change.previous == null && change.current != null -> "created"
-                    change.current == null -> "removed"
-                    else -> "changed"
-                }
-            ),
-        ),
-        source = "runtime.variable",
-    )
 
     private suspend fun matchEvent(
         feature: FeatureRef,
@@ -341,6 +501,13 @@ class AutomationRuntime(
         is PredicateNode.All -> predicate.children.all { evaluatePredicate(it, variables, dispatchId, automationId) }
         is PredicateNode.Any -> predicate.children.any { evaluatePredicate(it, variables, dispatchId, automationId) }
         is PredicateNode.None -> predicate.children.none { evaluatePredicate(it, variables, dispatchId, automationId) }
+        is PredicateNode.Xor -> {
+            var matches = 0
+            for (child in predicate.children) {
+                if (evaluatePredicate(child, variables, dispatchId, automationId)) matches++
+            }
+            matches == 1
+        }
         is PredicateNode.Literal -> predicate.value
         is PredicateNode.Expression -> expressions.evaluateBoolean(predicate.expression, variables)
         is PredicateNode.Condition -> {
@@ -376,15 +543,45 @@ class AutomationRuntime(
             coroutineScope {
                 val parentStack = currentCoroutineContext()[AutomationCallStack]?.ids.orEmpty()
                 val job = async(AutomationCallStack(parentStack + key)) {
-                    val engine = AutomationEngine(
-                        registry = registry,
-                        capabilities = capabilities,
-                        tracer = tracer,
-                        flowResolver = FlowResolver { id -> flows[id] },
-                    )
-                    phases.map { phase -> engine.execute(automation, phase, variables) }
+                    val lifecycleSourceEvent = (variables["event.type"] as? ConfigValue.StringValue)?.value.orEmpty()
+                    val emitLifecycle = !lifecycleSourceEvent.startsWith("core.event.automation_")
+                    val startedAt = System.currentTimeMillis()
+                    if (emitLifecycle) {
+                        dispatch(
+                            RuntimeEvent(
+                                typeId = "core.event.automation_started",
+                                payload = mapOf(
+                                    "automationId" to ConfigValue.StringValue(automation.id.value),
+                                    "automationName" to ConfigValue.StringValue(automation.name),
+                                    "phases" to ConfigValue.ListValue(phases.map { ConfigValue.StringValue(it.name.lowercase()) }),
+                                ),
+                                source = "runtime.automation",
+                            )
+                        )
+                    }
+                    val engine = createExecutionEngine(flows)
+                    val results = phases.map { phase -> engine.execute(automation, phase, variables) }
+                    val finishedAt = System.currentTimeMillis()
+                    recordLastRun(automation.id, finishedAt)
+                    if (emitLifecycle) {
+                        val success = results.all { it.success }
+                        dispatch(
+                            RuntimeEvent(
+                                typeId = "core.event.automation_finished",
+                                payload = mapOf(
+                                    "automationId" to ConfigValue.StringValue(automation.id.value),
+                                    "automationName" to ConfigValue.StringValue(automation.name),
+                                    "success" to ConfigValue.BooleanValue(success),
+                                    "durationMs" to ConfigValue.NumberValue((finishedAt - startedAt).toDouble()),
+                                    "phases" to ConfigValue.ListValue(phases.map { ConfigValue.StringValue(it.name.lowercase()) }),
+                                ),
+                                source = "runtime.automation",
+                            )
+                        )
+                    }
+                    results
                 }
-                trackJob(key, job)
+                executionJobs.track(key, job)
                 try {
                     job.await()
                 } catch (cancelled: CancellationException) {
@@ -397,48 +594,52 @@ class AutomationRuntime(
                         )
                     )
                 } finally {
-                    untrackJob(key, job)
+                    executionJobs.untrack(key, job)
                 }
             }
         }
 
-        return when (automation.executionPolicy.conflictPolicy) {
-            ConflictPolicy.PARALLEL -> runTracked()
-            ConflictPolicy.QUEUE -> locks.getOrPut(key) { Mutex() }.withLock { runTracked() }
-            ConflictPolicy.IGNORE_NEW -> {
-                val lock = locks.getOrPut(key) { Mutex() }
-                if (!lock.tryLock()) null else try { runTracked() } finally { lock.unlock() }
+        return conflictCoordinator.execute(key, automation.executionPolicy.conflictPolicy, runTracked)
+    }
+
+
+    private suspend fun recordLastRun(automationId: AutomationId, timestamp: Long) =
+        lastRunStore.record(automationId, timestamp)
+
+    private suspend fun waitForRuntimeEvent(
+        events: List<FeatureRef>,
+        baseVariables: Map<String, ConfigValue>,
+        timeoutMs: Long?,
+        executionId: ExecutionId,
+        nodeId: NodeId,
+    ): Boolean = eventWaitRegistry.await(events, baseVariables, timeoutMs, executionId, nodeId)
+
+    private suspend fun notifyEventWaiters(event: RuntimeEvent) {
+        eventWaitRegistry.notify(event) { request, incoming ->
+            val variables = MapVariableAccess(buildMap {
+                putAll(request.baseVariables)
+                incoming.payload.forEach { (key, value) -> put("event.$key", value) }
+                put("event.type", ConfigValue.StringValue(incoming.typeId))
+                put("event.source", ConfigValue.StringValue(incoming.source))
+            })
+            request.events.any { feature ->
+                val matcher = registry.eventMatcher(feature.typeId)
+                if (matcher != null) {
+                    try {
+                        matcher.matches(
+                            feature,
+                            EventMatchContext(
+                                request.executionId, incoming, variables, capabilities, tracer,
+                            ),
+                        )
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        false
+                    }
+                } else feature.typeId == incoming.typeId
             }
-            ConflictPolicy.CANCEL_PREVIOUS -> {
-                cancelJobs(key)
-                runTracked()
-            }
         }
-    }
-
-    private fun resolveAutomation(workspace: WorkspaceData, target: String): Automation? {
-        workspace.automations.firstOrNull { it.id.value == target }?.let { return it }
-        val matches = workspace.automations.filter { it.name.equals(target, ignoreCase = true) }
-        return matches.singleOrNull()
-    }
-
-    private fun trackJob(key: String, job: Job) {
-        runningExecutions.compute(key) { _, existing ->
-            (existing ?: ConcurrentHashMap.newKeySet()).apply { add(job) }
-        }
-    }
-
-    private fun untrackJob(key: String, job: Job) {
-        runningExecutions.computeIfPresent(key) { _, existing ->
-            existing.remove(job)
-            existing.takeIf { it.isNotEmpty() }
-        }
-    }
-
-    private fun cancelJobs(key: String): Boolean {
-        val jobs = runningExecutions[key]?.toList().orEmpty()
-        jobs.forEach(Job::cancel)
-        return jobs.isNotEmpty()
     }
 
     private class MapVariableAccess(initial: Map<String, ConfigValue>) : VariableAccess {

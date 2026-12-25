@@ -34,6 +34,24 @@ fun validateFeatureDescriptors(descriptors: Iterable<FeatureDescriptor>): List<F
             )
         }
 
+    // Importers preserve legacy source identifiers as aliases; the editor and runtime must
+    // resolve each alias to one canonical descriptor, never to two different features.
+    val canonicalIds = list.map { it.id.value }.toSet()
+    val aliasOwners = mutableMapOf<String, String>()
+    list.forEach { descriptor ->
+        descriptor.aliases.forEach { alias ->
+            val id = descriptor.id.value
+            when {
+                alias.isBlank() || alias != alias.trim() ->
+                    issues += descriptor.error("invalid_feature_alias", "Alias must be non-blank and trimmed")
+                alias in canonicalIds && alias != id ->
+                    issues += descriptor.error("alias_matches_feature_id", "Alias '$alias' conflicts with a canonical feature ID")
+                aliasOwners.putIfAbsent(alias, id)?.let { it != id } == true ->
+                    issues += descriptor.error("duplicate_feature_alias", "Alias '$alias' belongs to multiple features")
+            }
+        }
+    }
+
     list.forEach { descriptor ->
         val id = descriptor.id.value
 
@@ -65,6 +83,32 @@ fun validateFeatureDescriptors(descriptors: Iterable<FeatureDescriptor>): List<F
             issues += descriptor.error(
                 "orphan_field_behavior",
                 "Field behavior '$key' does not match a declared field",
+            )
+        }
+
+        // Conditional fields must not form dependency cycles: the generic editor
+        // cannot resolve mutually dependent visibility/enabled rules deterministically.
+        val dependencies = descriptor.fields.associate { field ->
+            val behavior = descriptor.fieldBehaviors[field.key]
+            field.key to listOfNotNull(
+                behavior?.visibleWhen?.fieldKey,
+                behavior?.enabledWhen?.fieldKey,
+            ).filter(fieldKeys::contains)
+        }
+        val visited = mutableSetOf<String>()
+        val visiting = mutableSetOf<String>()
+        fun visitsCycle(key: String): Boolean {
+            if (key in visiting) return true
+            if (!visited.add(key)) return false
+            visiting.add(key)
+            val cycle = dependencies[key].orEmpty().any(::visitsCycle)
+            visiting.remove(key)
+            return cycle
+        }
+        if (dependencies.keys.any(::visitsCycle)) {
+            issues += descriptor.error(
+                "cyclic_field_rule_dependency",
+                "Conditional field rules contain a dependency cycle",
             )
         }
 

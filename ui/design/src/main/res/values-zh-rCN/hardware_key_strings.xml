@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="feature_android_event_hardware_key_title">实体按键</string>
-    <string name="feature_android_event_hardware_key_description">仅识别 Android 交给无障碍服务的实体按键事件。单击和双击会等 300 毫秒确认是否还有下一击。不拦截系统原本的按键动作。</string>
+    <string name="feature_android_event_hardware_key_description">当 Android 通过无障碍或 LSPosed 捕获到实体按键事件时运行。单击和双击会等 300 毫秒确认是否还有下一击。不拦截系统原本的按键动作。</string>
     <string name="feature_android_event_hardware_key_field_keycode">Android 按键码</string>
     <string name="feature_android_event_hardware_key_field_action">按键动作</string>
     <string name="feature_android_event_hardware_key_field_action_option_any">任意</string>
@@ -17,4 +17,24 @@
     <string name="feature_android_event_hardware_key_field_action_option_double_press">双击</string>
     <string name="feature_android_event_hardware_key_field_action_option_triple_press">三击</string>
     <string name="feature_android_event_hardware_key_field_action_option_long_press">长按（500 毫秒）</string>
+    <string name="hardware_key_capture_button">捕获实体按键</string>
+    <string name="hardware_key_capture_waiting_button">等待按键…</string>
+    <string name="hardware_key_capture_waiting">请在 10 秒内按一次实体按键</string>
+    <string name="hardware_key_capture_result">Android KeyCode %1$d</string>
+    <string name="hardware_key_capture_result_oem">已读取 Linux 原始按键码 %1$d；Android 未上报 KeyCode。保存规则后可用 Root 兼容映射。</string>
+    <string name="hardware_key_capture_scan_code">已读取 Android 扫描码 %1$d，但没有 KeyCode。保存规则后可用此按键身份。</string>
+    <string name="hardware_key_capture_timeout">没有捕获到实体按键事件。YAuto 已尝试 Android 输入、LSPosed 和 Root 厂商键兼容通道。</string>
+    <string name="feature_android_event_hardware_key_gesture_title">实体按键手势</string>
+    <string name="feature_android_event_hardware_key_gesture_description">识别 Android 实体按键的单击、双击、三击或长按后触发</string>
+    <string name="feature_android_event_hardware_key_gesture_field_keycode">Android 按键码</string>
+    <string name="feature_android_event_hardware_key_gesture_field_gesture">按键手势</string>
+    <string name="feature_android_event_hardware_key_gesture_field_gesture_option_single_press">单击</string>
+    <string name="feature_android_event_hardware_key_gesture_field_gesture_option_double_press">双击</string>
+    <string name="feature_android_event_hardware_key_gesture_field_gesture_option_triple_press">三击</string>
+    <string name="feature_android_event_hardware_key_gesture_field_gesture_option_long_press">长按</string>
+    <string name="feature_android_event_hardware_key_gesture_field_longpressms">长按判定时间</string>
+    <string name="feature_android_event_hardware_key_combo_title">实体组合按键</string>
+    <string name="feature_android_event_hardware_key_combo_description">两个 Android 实体按键同时按住时触发</string>
+    <string name="feature_android_event_hardware_key_combo_field_keycode1">第一个 Android 按键码</string>
+    <string name="feature_android_event_hardware_key_combo_field_keycode2">第二个 Android 按键码</string>
 </resources>

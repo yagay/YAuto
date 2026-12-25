@@ -45,3 +45,26 @@ at 500 ms while still held. Repeated key-down events do not count as extra press
 Gestures are independent for each key and input device. Android still handles the
 original key normally; only events Android exposes to the enabled Accessibility
 service can be used. System-reserved keys such as Power may not be delivered.
+
+## 2026-10-09 后续源码保真与权限展示修复
+
+- ShortX 无法原生转换的动作不再丢失原始的启用/禁用状态、备注及遇错中断策略；原始兼容负载和警告仍保留。增加 JSON 与 protobuf 回归测试。
+- 功能列表的权限标记改用注册表的 `resolvedAccessRequirements()`，与配置页使用同一来源；按具体功能列出常规 Android 权限及由能力声明推导的 Root、Shizuku、无障碍、通知监听等权限，不再遗漏非特权权限。
+- 权限标记展示的是可能的授权路径，不代表同一功能的 Root 与 Shizuku 两者都必须授权；具体操作仍以实现方式的权限说明为准。
+
+
+## 2026-10-10 引擎级调试
+
+- 自动化编辑器中的单步调试已连接 `AutomationEngine` 的真实执行上下文。节点观察器覆盖嵌套分支、循环、流程调用的执行路径和变量前后快照。
+- 调试页面列出顶层及嵌套节点，允许添加断点；断点按自动化 ID 保存在应用本地设置，重新打开时恢复。
+- 支持开始后暂停、下一步、继续运行；显示节点状态、耗时和变量快照，并提供复制报告。
+- 真正执行设备动作，用户须主动确认。调试暂停最长允许一小时，离开页面取消运行。
+- 界面已添加中英文文案，但尚未在 CI 和 Android 真机完成编译及端到端验证。并行分支节点可能交错执行，结果顺序以实际回调为准；动态流程内部节点在当前断点选择器中尚不能提前列举。
+
+## 2026-10-11 逐项接口检测增强
+
+- Feature Health 页面新增每个功能自己的「单独检测此功能」按钮，单项复测不会执行该动作或触发器。
+- 扩展明确有公开只读接口的状态/条件项，包含屏幕、充电、电池状态及温度、NFC、蓝牙、位置、网络状态、媒体音量、自动旋转、屏幕超时和下一闹钟等。
+- 记录实际 API 名称、响应值或异常类型；读取到 `false` 表示接口正常响应当前状态为否，不等于功能执行失败。
+- 权限、后端可用性、只读接口响应和动作/触发器执行效果仍是不同概念。未知项标记「需人工测试」，不伪装成功。
+- 后续需在 Android/OxygenOS 真机验证厂商返回值与各执行后端能力，CI 编译不能代替系统交互实测。

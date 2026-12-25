@@ -5,6 +5,9 @@ import android.content.Context
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.os.IBinder
+import android.os.Handler
+import android.os.Looper
+import java.util.concurrent.atomic.AtomicInteger
 import com.yagay.yauto.core.capability.*
 import com.yagay.yauto.core.diagnostics.*
 import com.yagay.yauto.core.model.*
@@ -35,11 +38,42 @@ class ShizukuBackend(context: Context) : CapabilityBackend, ShizukuBridgeContrac
 
     override fun isAvailable(): Boolean = Shizuku.pingBinder() && !Shizuku.isPreV11()
     override fun hasPermission(): Boolean = isAvailable() && runCatching { Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED }.getOrDefault(false)
-    fun requestPermission() { check(isAvailable()) { userText("capability.shizuku.not_running") }; Shizuku.requestPermission(1001) }
+    private val nextPermissionRequest = AtomicInteger(1001)
+
+    /** Deliver the Shizuku authorization result to the settings UI, including denial. */
+    fun requestPermission(onResult: ((Boolean) -> Unit)? = null) {
+        check(isAvailable()) { userText("capability.shizuku.not_running") }
+        if (hasPermission()) {
+            onResult?.invoke(true)
+            return
+        }
+        val requestCode = nextPermissionRequest.incrementAndGet()
+        if (onResult == null) {
+            Shizuku.requestPermission(requestCode)
+            return
+        }
+        val listener = object : Shizuku.OnRequestPermissionResultListener {
+            override fun onRequestPermissionResult(code: Int, grantResult: Int) {
+                if (code != requestCode) return
+                Shizuku.removeRequestPermissionResultListener(this)
+                Handler(Looper.getMainLooper()).post {
+                    onResult(grantResult == PackageManager.PERMISSION_GRANTED)
+                }
+            }
+        }
+        Shizuku.addRequestPermissionResultListener(listener)
+        try {
+            Shizuku.requestPermission(requestCode)
+        } catch (error: Exception) {
+            Shizuku.removeRequestPermissionResultListener(listener)
+            throw error
+        }
+    }
     override suspend fun isAvailable(environment: RuntimeEnvironment) = hasPermission()
     override fun supports(request: CapabilityRequest, environment: RuntimeEnvironment) =
         request.capability == CapabilityIds.PRIVILEGED_SHELL ||
-            (request.capability == CapabilityIds.SYSTEM_UI && SystemOperations.shellCommand(request.operationId) != null)
+            (request.capability == CapabilityIds.SYSTEM_UI && SystemOperations.shellCommand(request.operationId) != null) ||
+            (request.capability == CapabilityIds.ACCESSIBILITY && ShellAccessibilityOperations.command(request) != null)
 
     private suspend fun connect(): IShizukuShell = connectionLock.withLock {
         service?.takeIf { it.asBinder().pingBinder() } ?: withContext(Dispatchers.Main.immediate) {
@@ -54,7 +88,11 @@ class ShizukuBackend(context: Context) : CapabilityBackend, ShizukuBridgeContrac
     }
 
     override suspend fun execute(request: CapabilityRequest, environment: RuntimeEnvironment): CapabilityResult {
-        val command = if (request.capability == CapabilityIds.SYSTEM_UI) SystemOperations.shellCommand(request.operationId).orEmpty() else request.payload.string("command")
+        val command = when (request.capability) {
+            CapabilityIds.SYSTEM_UI -> SystemOperations.shellCommand(request.operationId).orEmpty()
+            CapabilityIds.ACCESSIBILITY -> ShellAccessibilityOperations.command(request).orEmpty()
+            else -> request.payload.string("command")
+        }
         if (command.isBlank()) return CapabilityResult(false, message = userText("capability.shell_empty"))
         val binder = connect()
         val requestId = UUID.randomUUID().toString()
@@ -71,8 +109,10 @@ class ShizukuBackend(context: Context) : CapabilityBackend, ShizukuBridgeContrac
                 call.cancel()
             }
         }
-        return CapabilityResult(output.getInt("exitCode", -1) == 0 && !output.getBoolean("timedOut"), id,
-            ConfigValue.ObjectValue(mapOf("stdout" to ConfigValue.StringValue(output.getString("stdout").orEmpty()),
+        val success = output.getInt("exitCode", -1) == 0 && !output.getBoolean("timedOut")
+        return CapabilityResult(success, id,
+            if (request.capability == CapabilityIds.ACCESSIBILITY) ConfigValue.BooleanValue(success)
+            else ConfigValue.ObjectValue(mapOf("stdout" to ConfigValue.StringValue(output.getString("stdout").orEmpty()),
                 "stderr" to ConfigValue.StringValue(output.getString("stderr").orEmpty()), "exitCode" to ConfigValue.NumberValue(output.getInt("exitCode", -1).toDouble()))),
             if (output.getBoolean("timedOut")) userText("capability.timed_out") else output.getString("stderr")?.takeIf { it.isNotBlank() })
     }

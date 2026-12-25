@@ -16,6 +16,11 @@ import com.yagay.yauto.platform.accessibility.AccessibilityBackend
 import com.yagay.yauto.platform.accessibility.AccessibilityDiagnosticCollector
 import com.yagay.yauto.platform.accessibility.AccessibilityFeaturePack
 import com.yagay.yauto.platform.accessibility.AccessibilityKeyFeaturePack
+import com.yagay.yauto.platform.accessibility.AccessibilityInspectorFeaturePack
+import com.yagay.yauto.platform.accessibility.AccessibilityContinuousPointerFeaturePack
+import com.yagay.yauto.platform.accessibility.AccessibilityBeanShellFeaturePack
+import com.yagay.yauto.platform.accessibility.AccessibilityMvelFeaturePack
+import com.yagay.yauto.platform.accessibility.AccessibilityWindowSnapshot
 import com.yagay.yauto.platform.android.*
 import com.yagay.yauto.platform.root.*
 import com.yagay.yauto.platform.shizuku.ShizukuBackend
@@ -27,43 +32,118 @@ class AppGraph(context: Context) {
 
     val features = FeatureRegistry()
     /**
-     * Reserved for YAuto-native import/export formats. Third-party compatibility importers are
-     * intentionally not registered in the main product graph.
+     * Compatibility importers are described in a separate lazy catalog so AppGraph remains
+     * independent from third-party parser implementations and cold-start construction stays off.
      */
     val importers = ImporterRegistry()
     val diagnosticRegistry = DiagnosticRegistry()
     val traceStore = InMemoryExecutionTracer()
-    private val persistentTracer = FileExecutionTracer(appContext)
-    val tracer: ExecutionTracer = SequencedExecutionTracer(CompositeExecutionTracer(listOf(traceStore, persistentTracer)))
+    private val persistentTracer = FileExecutionTracer(
+        appContext,
+        maxBytesProvider = { RuntimeSettingsPreferences.logSizeMb(appContext).toLong() * 1024L * 1024L },
+    )
+    private val sequencedTracer: ExecutionTracer =
+        SequencedExecutionTracer(CompositeExecutionTracer(listOf(traceStore, persistentTracer)))
+    /** New severity preference takes effect on the next recorded event; errors are never lost. */
+    val tracer: ExecutionTracer = object : ExecutionTracer {
+        override suspend fun record(event: TraceEvent) {
+            if (event.level >= RuntimeSettingsPreferences.traceLevel(appContext)) {
+                sequencedTracer.record(event)
+            }
+        }
+    }
 
-    val rootShell by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { RootShell() }
+    suspend fun recentExecutionRecords(limit: Int = 300) = persistentTracer.readRecent(limit)
+
+    suspend fun clearExecutionLogs() {
+        persistentTracer.clear()
+        traceStore.clear()
+    }
+
+    val rootShell by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { RootShell(
+        shared = LibsuSharedRootRunner(),
+        suBinary = { RuntimeSettingsPreferences.suBinary(appContext) },
+        sharedEnabled = { RuntimeSettingsPreferences.sharedRootQueries(appContext) },
+    ) }
+    val hardwareKeys by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { DeviceHardwareKeyCatalog(rootShell) }
     val shizuku by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { ShizukuBackend(appContext) }
     val xposed by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { XposedBackend(appContext) }
+    val lsposedScopes = LsposedScopeManager()
+    val accessStatus by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        RuntimeAccessStatusRepository(appContext, rootShell, shizuku, xposed, accessibility)
+    }
     val accessibility by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { AccessibilityBackend() }
+    private val usageForeground by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { SystemUsageStatsForegroundReader(appContext) }
     private val workspaceStorage = JsonWorkspaceRepository(appContext)
     val workspace = ReconcilingWorkspaceRepository(workspaceStorage, features)
     val importReports = JsonImportReportStore(appContext)
     val quickSettingsTiles by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { QuickSettingsTileController(appContext) }
+    internal val deviceQuickSettingsTiles by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        DeviceQuickSettingsInventory(appContext, rootShell, xposed)
+    }
     val overlaySurfaces by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { OverlaySurfaceController(appContext) }
 
-    val capabilities = CapabilityBroker(environmentProvider = {
-        RuntimeEnvironment(
-            sdkInt = Build.VERSION.SDK_INT,
-            manufacturer = Build.MANUFACTURER,
-            brand = Build.BRAND,
-            model = Build.MODEL,
-        )
-    })
+    val capabilities = CapabilityBroker(
+        environmentProvider = {
+            RuntimeEnvironment(
+                sdkInt = Build.VERSION.SDK_INT,
+                manufacturer = Build.MANUFACTURER,
+                brand = Build.BRAND,
+                model = Build.MODEL,
+            )
+        },
+        preferRootWhenAvailable = { RuntimeSettingsPreferences.preferRootWhenAvailable(appContext) },
+    )
     val diagnostics = DiagnosticCoordinator(diagnosticRegistry)
     val runtime = AutomationRuntime(workspace, features, capabilities, tracer)
+    val featureHealth by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        FeatureHealthScanner(
+            context = appContext,
+            descriptors = features::allDescriptors,
+            accessStatus = accessStatus,
+            implementationAvailable = { descriptor ->
+                when (descriptor.kind) {
+                    com.yagay.yauto.core.registry.FeatureKind.ACTION ->
+                        features.actionExecutor(descriptor.id.value) != null
+                    com.yagay.yauto.core.registry.FeatureKind.CONDITION ->
+                        features.conditionEvaluator(descriptor.id.value) != null
+                    com.yagay.yauto.core.registry.FeatureKind.EVENT ->
+                        features.eventMatcher(descriptor.id.value) != null
+                    com.yagay.yauto.core.registry.FeatureKind.STATE ->
+                        features.stateEvaluator(descriptor.id.value) != null
+                }
+            },
+        )
+    }
 
     init {
+        RuntimeEmergencyState.restore(appContext)
+        safelyUnit("importers:compatibility") {
+            CompatibilityImporterCatalog.registerInto(importers)
+        }
+
         installCatalog("features.standard.catalog") { StandardFeaturePacks.all(runtime, runtime) }
         installCatalog("features.android.catalog") {
-            AndroidFeaturePacks.all(appContext, quickSettingsTiles, overlaySurfaces)
+            AndroidFeaturePacks.all(appContext, quickSettingsTiles, overlaySurfaces, workspace)
         }
-        installPack("feature:accessibility") { AccessibilityFeaturePack() }
+        installPack("feature:android.shortx.systemui_query") { ShortXSystemUiShellFeaturePack() }
+        installPack("feature:android.shortx.workday") { ShortXWorkdayFeaturePack(appContext) }
+        installPack("feature:accessibility") {
+            AccessibilityFeaturePack {
+                usageForeground.currentForegroundApp()?.let { current ->
+                    AccessibilityWindowSnapshot(
+                        packageName = current.packageName,
+                        className = current.className,
+                        timestampEpochMs = current.timestampEpochMs,
+                    )
+                }
+            }
+        }
         installPack("feature:accessibility.key") { AccessibilityKeyFeaturePack() }
+        installPack("feature:accessibility.inspectors") { AccessibilityInspectorFeaturePack(appContext) }
+        installPack("feature:accessibility.pointer") { AccessibilityContinuousPointerFeaturePack(appContext) }
+        installPack("feature:accessibility.beanshell") { AccessibilityBeanShellFeaturePack(appContext) }
+        installPack("feature:accessibility.mvel") { AccessibilityMvelFeaturePack(appContext) }
 
         safelyUnit("backend:root") { capabilities.register(RootBackend(rootShell)) }
         safelyUnit("backend:shizuku") { capabilities.register(shizuku) }

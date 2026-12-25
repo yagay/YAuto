@@ -17,6 +17,7 @@ object CapabilityIds {
     val NOTIFICATION_LISTENER = CapabilityId("android.notification_listener")
     val SYSTEM_UI = CapabilityId("android.systemui")
     val LSPOSED = CapabilityId("android.lsposed")
+    val LSPOSED_HOOK = CapabilityId("android.lsposed.hook")
 }
 
 /** Shared stable operation IDs for system controls; platform backends own their implementation. */
@@ -25,10 +26,25 @@ object SystemOperations {
     const val GOOGLE_CIRCLE_SEARCH = "system.google.circle_search"
     const val EXPAND_NOTIFICATIONS = "system.notifications.expand"
     const val COLLAPSE_PANELS = "system.notifications.collapse"
+    const val EXPAND_QUICK_SETTINGS = "system.quick_settings.expand"
+    const val WAKE = "system.screen.wake"
+    const val REBOOT = "system.device.reboot"
+    const val REBOOT_RECOVERY = "system.device.reboot.recovery"
+    const val REBOOT_BOOTLOADER = "system.device.reboot.bootloader"
+    const val SHUTDOWN = "system.device.shutdown"
+    const val SENSORS_OFF_ENABLE = "system.sensors_off.enable"
+    const val SENSORS_OFF_DISABLE = "system.sensors_off.disable"
+    const val SENSORS_OFF_QUERY = "system.sensors_off.query"
     fun shellCommand(operation: String): String? = when (operation) {
         SLEEP -> "input keyevent 223"
         EXPAND_NOTIFICATIONS -> "cmd statusbar expand-notifications"
         COLLAPSE_PANELS -> "cmd statusbar collapse"
+        EXPAND_QUICK_SETTINGS -> "cmd statusbar expand-settings"
+        WAKE -> "input keyevent 224"
+        REBOOT -> "svc power reboot"
+        REBOOT_RECOVERY -> "svc power reboot recovery"
+        REBOOT_BOOTLOADER -> "svc power reboot bootloader"
+        SHUTDOWN -> "svc power shutdown"
         else -> null
     }
 }
@@ -62,6 +78,12 @@ data class CapabilityAttempt(
     val message: String? = null,
 )
 
+/** Machine-readable backend failure categories; localized copy stays in the message field. */
+@Serializable
+enum class CapabilityFailureKind {
+    UNSUPPORTED, BACKEND_UNAVAILABLE, EXECUTION_FAILED,
+}
+
 @Serializable
 data class CapabilityResult(
     val success: Boolean,
@@ -69,10 +91,36 @@ data class CapabilityResult(
     val value: ConfigValue = ConfigValue.NullValue,
     val message: String? = null,
     val attempts: List<CapabilityAttempt> = emptyList(),
+    val failureKind: CapabilityFailureKind? = null,
 )
 
 fun interface CapabilityClient {
     suspend fun execute(request: CapabilityRequest): CapabilityResult
+}
+
+/**
+ * A failed reply from an action does not prove it did not execute. In particular,
+ * a binder timeout or shell exit error can arrive AFTER a side effect. Only
+ * failures known to be pre-execution, or verified read-only operations, permit
+ * a different backend to retry the operation automatically.
+ */
+object CapabilityFallbackPolicy {
+    private val READ_ONLY_OPERATIONS = setOf(
+        "android.settings.value.get",
+        "android.system.property.get",
+        "android.app.appop.get",
+        "android.process.list",
+        SystemOperations.SENSORS_OFF_QUERY,
+    )
+
+    fun canRetryAfterFailure(request: CapabilityRequest, result: CapabilityResult): Boolean =
+        result.failureKind == CapabilityFailureKind.UNSUPPORTED ||
+            result.failureKind == CapabilityFailureKind.BACKEND_UNAVAILABLE ||
+            request.operationId in READ_ONLY_OPERATIONS
+
+    fun canRetryUnknownOperation(result: CapabilityResult): Boolean =
+        result.failureKind == CapabilityFailureKind.UNSUPPORTED ||
+            result.failureKind == CapabilityFailureKind.BACKEND_UNAVAILABLE
 }
 
 /** Applies a user-selected backend to requests without forcing every feature executor to know about UI preferences. */
@@ -97,52 +145,131 @@ interface CapabilityBackend {
     suspend fun execute(request: CapabilityRequest, environment: RuntimeEnvironment): CapabilityResult
 }
 
+/**
+ * Single backend ordering contract used by the runtime, permission guidance,
+ * and feature diagnostics. Unsupported backends are filtered before ranking.
+ */
+object CapabilityBackendPriority {
+    fun rank(backendId: String?, privilegedFirst: Boolean): Int = when (backendId) {
+        "lsposed" -> if (privilegedFirst) 0 else 3
+        "root" -> if (privilegedFirst) 1 else 4
+        // Shizuku is the last-resort rootless shell, never a peer of granted Root.
+        "shizuku" -> 5
+        "accessibility" -> if (privilegedFirst) 2 else 1
+        "android" -> if (privilegedFirst) 3 else 0
+        else -> 5
+    }
+}
+
 class CapabilityBroker(
     private val environmentProvider: () -> RuntimeEnvironment,
     backends: List<CapabilityBackend> = emptyList(),
+    /** Evaluated for each automatic request; saved backend selections remain authoritative. */
+    private val preferRootWhenAvailable: () -> Boolean = { true },
 ) : CapabilityClient {
-    private val backends = backends.toMutableList()
+    @Volatile private var backendSnapshot: List<CapabilityBackend> = backends.sortedByDescending { it.priority }
 
+    @Synchronized
     fun register(backend: CapabilityBackend) {
-        backends.removeAll { it.id == backend.id }
-        backends += backend
-        backends.sortByDescending { it.priority }
+        backendSnapshot = (backendSnapshot.filterNot { it.id == backend.id } + backend)
+            .sortedByDescending { it.priority }
     }
 
+    @Synchronized
     fun unregister(backendId: String) {
-        backends.removeAll { it.id == backendId }
+        backendSnapshot = backendSnapshot.filterNot { it.id == backendId }
     }
 
     override suspend fun execute(request: CapabilityRequest): CapabilityResult {
         val environment = environmentProvider()
-        val supported = backends.filter { backend ->
+        val supported = backendSnapshot.filter { backend ->
             (request.preferredBackendId == null || backend.id == request.preferredBackendId) &&
-                backend.supports(request, environment)
+                try { backend.supports(request, environment) } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) { false }
+        }.let { applicable ->
+            if (request.preferredBackendId != null) applicable
+            else {
+                // Kept under the original preference key for existing installations.
+                // An enabled preference orders supported implementations:
+                // LSPosed > Root > Accessibility / Android > Shizuku when Root is absent.
+                val privilegedFirst = preferRootWhenAvailable()
+                applicable.sortedWith(
+                    compareBy<CapabilityBackend> {
+                        CapabilityBackendPriority.rank(it.id, privilegedFirst)
+                    }.thenByDescending { it.priority },
+                )
+            }
         }
-        val candidates = supported.filter { it.isAvailable(environment) }
-        if (candidates.isEmpty()) {
-            val message = request.preferredBackendId?.let {
-                userText("capability.selected_backend_unavailable", it, request.capability.value)
-            } ?: userText("capability.no_backend_available", request.capability.value)
-            return CapabilityResult(false, message = message)
+        if (supported.isEmpty()) {
+            return CapabilityResult(
+                false,
+                message = request.preferredBackendId?.let {
+                    userText("capability.selected_backend_unavailable", it, request.capability.value)
+                } ?: userText("capability.no_backend_available", request.capability.value),
+                failureKind = CapabilityFailureKind.UNSUPPORTED,
+            )
         }
 
         val attempts = mutableListOf<CapabilityAttempt>()
-        for (backend in candidates) {
+        var anyAvailable = false
+        var lastAttemptResult: CapabilityResult? = null
+        // Probe only the next supported backend when an earlier one is unavailable or fails.
+        for (backend in supported) {
+            if (backend.id == "shizuku") {
+                // A valid Root grant rules out Shizuku entirely, including legacy
+                // preferredBackendId pins. A Root operation failure is NOT a
+                // revoked Root grant and must not switch to Shizuku.
+                val rootBackend = backendSnapshot.firstOrNull { it.id == "root" }
+                val rootGranted = environment.rootAvailable || (
+                    rootBackend != null && try {
+                        rootBackend.isAvailable(environment)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        false
+                    }
+                )
+                if (rootGranted) continue
+            }
+            val available = try {
+                backend.isAvailable(environment)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) { false }
+            if (!available) continue
+            anyAvailable = true
             val result = try { backend.execute(request, environment) } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                CapabilityResult(false, message = userText("capability.backend_error", error.message ?: error::class.simpleName.orEmpty()))
+                CapabilityResult(false, message = userText("capability.backend_error", error.message ?: error::class.simpleName.orEmpty()),
+                    failureKind = CapabilityFailureKind.EXECUTION_FAILED)
             }
             attempts += CapabilityAttempt(backend.id, result.success, result.message)
-            if (result.success || !request.allowFallback || request.preferredBackendId != null) {
-                return result.copy(backendId = backend.id, attempts = attempts.toList())
+            val recorded = result.copy(
+                backendId = backend.id,
+                attempts = attempts.toList(),
+                failureKind = if (!result.success) result.failureKind ?: CapabilityFailureKind.EXECUTION_FAILED else null,
+            )
+            if (result.success || !request.allowFallback || request.preferredBackendId != null ||
+                !CapabilityFallbackPolicy.canRetryAfterFailure(request, result)
+            ) {
+                return recorded
             }
+            lastAttemptResult = recorded
         }
+        // Preserve the real failure and its backend when a lower-priority
+        // route was suppressed (e.g. Root is granted, so Shizuku is forbidden).
+        lastAttemptResult?.let { return it.copy(attempts = attempts.toList()) }
         return CapabilityResult(
             success = false,
-            message = userText("capability.all_backends_failed", request.operationId),
+            message = if (anyAvailable) userText("capability.all_backends_failed", request.operationId)
+                else request.preferredBackendId?.let {
+                    userText("capability.selected_backend_unavailable", it, request.capability.value)
+                } ?: userText("capability.no_backend_available", request.capability.value),
             attempts = attempts,
+            failureKind = if (anyAvailable) CapabilityFailureKind.EXECUTION_FAILED
+                else CapabilityFailureKind.BACKEND_UNAVAILABLE,
         )
     }
 }

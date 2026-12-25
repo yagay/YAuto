@@ -1,27 +1,55 @@
 package com.yagay.yauto.platform.android
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PixelFormat
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.EditText
+import android.widget.GridLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.Switch
 import android.widget.TextView
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import java.io.File
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlin.math.PI
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.min
+import kotlin.math.sin
 
 class OverlaySurfaceController(context: Context) {
     private val context = context.applicationContext
-    private val windowManager = context.applicationContext.getSystemService(WindowManager::class.java)
     private val main = Handler(Looper.getMainLooper())
-    private val surfaces = ConcurrentHashMap<String, android.view.View>()
+    private val windows = OverlayWindowLifecycle(context.applicationContext, main)
+    private val recordedGestures = ConcurrentHashMap<String, String>()
+    private val taskerSceneModels = ConcurrentHashMap<String, String>()
 
     fun canDraw(): Boolean = Settings.canDrawOverlays(context)
 
-    fun show(
+    suspend fun show(
         id: String,
         title: String,
         text: String,
@@ -29,10 +57,9 @@ class OverlaySurfaceController(context: Context) {
         buttonAction: String,
         gravity: String,
         autoHideMs: Long,
-    ): Boolean {
-        if (!canDraw() || id.isBlank()) return false
-        main.post {
-            hideInternal(id)
+    ): Boolean = withContext(Dispatchers.Main.immediate) {
+        if (!canDraw() || id.isBlank()) return@withContext false
+            windows.remove(id)
             val density = context.resources.displayMetrics.density
             val root = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
@@ -84,32 +111,859 @@ class OverlaySurfaceController(context: Context) {
                 x = 0
                 y = (24 * density).toInt()
             }
-            runCatching {
-                windowManager.addView(root, params)
-                surfaces[id] = root
-                SurfaceRuntimeBridge.emit(id, "shown")
-                if (autoHideMs > 0) main.postDelayed({ hide(id) }, autoHideMs.coerceAtMost(86_400_000))
+            windows.attach(id, root, params, autoHideMs)
+    }
+
+
+    suspend fun showInput(
+        id: String,
+        title: String,
+        hint: String,
+        initialValue: String,
+        submitLabel: String,
+        gravity: String,
+        autoHideMs: Long,
+    ): Boolean {
+        if (!canDraw() || id.isBlank()) return false
+        return presentOnMain(id) {
+            windows.remove(id)
+            val density = context.resources.displayMetrics.density
+            val input = EditText(context).apply {
+                this.hint = hint
+                setText(initialValue)
+                setTextColor(android.graphics.Color.WHITE)
+                setHintTextColor(0xFF9AA0A6.toInt())
+                minWidth = (240 * density).toInt()
+            }
+            val root = createOverlayBasePanel(context, title, density).apply {
+                addView(input)
+                addView(Button(context).apply {
+                    text = submitLabel.ifBlank { "OK" }
+                    setOnClickListener {
+                        SurfaceRuntimeBridge.emit(id, "submit", input.text?.toString().orEmpty())
+                    }
+                })
+            }
+            val attached = addSurface(id, root, gravity, autoHideMs, focusable = true)
+            if (attached) input.requestFocus()
+            attached
+        }
+    }
+
+    suspend fun showList(
+        id: String,
+        title: String,
+        items: List<String>,
+        gravity: String,
+        autoHideMs: Long,
+    ): Boolean {
+        if (!canDraw() || id.isBlank() || items.isEmpty()) return false
+        return presentOnMain(id) {
+            windows.remove(id)
+            val density = context.resources.displayMetrics.density
+            val list = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                items.take(100).forEachIndexed { index, item ->
+                    addView(Button(context).apply {
+                        text = item
+                        setOnClickListener { SurfaceRuntimeBridge.emit(id, "select:$index", item) }
+                    })
+                }
+            }
+            val root = createOverlayBasePanel(context, title, density).apply {
+                addView(ScrollView(context).apply {
+                    addView(list)
+                    layoutParams = LinearLayout.LayoutParams(
+                        (300 * density).toInt(),
+                        (420 * density).toInt(),
+                    )
+                })
+            }
+            addSurface(id, root, gravity, autoHideMs)
+        }
+    }
+
+
+    suspend fun showAppLauncherList(
+        id: String,
+        title: String,
+        apps: List<Pair<String, String>>,
+        columns: Int,
+        gravity: String,
+        autoHideMs: Long,
+    ): Boolean {
+        if (!canDraw() || id.isBlank() || apps.isEmpty()) return false
+        return presentOnMain(id) {
+            windows.remove(id)
+            val density = context.resources.displayMetrics.density
+            val grid = GridLayout(context).apply {
+                columnCount = columns.coerceIn(1, 6)
+                apps.take(120).forEach { (label, packageName) ->
+                    addView(Button(context).apply {
+                        text = label
+                        setOnClickListener {
+                            val launched = runCatching {
+                                val launch = context.packageManager.getLaunchIntentForPackage(packageName)
+                                    ?: return@runCatching false
+                                launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                context.startActivity(launch)
+                                true
+                            }.getOrDefault(false)
+                            SurfaceRuntimeBridge.emit(
+                                id,
+                                if (launched) "recent_app_selected" else "recent_app_launch_failed",
+                                packageName,
+                            )
+                            if (launched) hide(id)
+                        }
+                    })
+                }
+            }
+            val root = createOverlayBasePanel(context, title, density).apply {
+                addView(ScrollView(context).apply {
+                    addView(grid)
+                    layoutParams = LinearLayout.LayoutParams(
+                        (340 * density).toInt(),
+                        (480 * density).toInt(),
+                    )
+                })
+            }
+            addSurface(id, root, gravity, autoHideMs)
+        }
+    }
+
+    suspend fun showButtonGrid(
+        id: String,
+        title: String,
+        items: List<Pair<String, String>>,
+        columns: Int,
+        gravity: String,
+        autoHideMs: Long,
+    ): Boolean {
+        if (!canDraw() || id.isBlank() || items.isEmpty()) return false
+        return presentOnMain(id) {
+            windows.remove(id)
+            val density = context.resources.displayMetrics.density
+            val grid = GridLayout(context).apply {
+                columnCount = columns.coerceIn(1, 6)
+                items.take(60).forEach { (label, action) ->
+                    addView(Button(context).apply {
+                        text = label
+                        setOnClickListener { SurfaceRuntimeBridge.emit(id, action.ifBlank { label }, label) }
+                    })
+                }
+            }
+            val root = createOverlayBasePanel(context, title, density).apply { addView(grid) }
+            addSurface(id, root, gravity, autoHideMs)
+        }
+    }
+
+    suspend fun showCompact(
+        id: String,
+        text: String,
+        action: String,
+        gravity: String,
+        autoHideMs: Long,
+        chip: Boolean,
+    ): Boolean {
+        if (!canDraw() || id.isBlank()) return false
+        return presentOnMain(id) {
+            windows.remove(id)
+            val density = context.resources.displayMetrics.density
+            val view = Button(context).apply {
+                this.text = text
+                textSize = if (chip) 12f else 16f
+                minWidth = if (chip) (64 * density).toInt() else (48 * density).toInt()
+                minHeight = if (chip) (32 * density).toInt() else (48 * density).toInt()
+                setOnClickListener { SurfaceRuntimeBridge.emit(id, action.ifBlank { "click" }, text) }
+                setOnLongClickListener {
+                    SurfaceRuntimeBridge.emit(id, "long_press", text)
+                    true
+                }
+            }
+            addSurface(id, view, gravity, autoHideMs)
+        }
+    }
+
+    suspend fun showTouchBlocker(id: String, autoHideMs: Long): Boolean {
+        if (!canDraw() || id.isBlank()) return false
+        return presentOnMain(id) {
+            windows.remove(id)
+            val blocker = View(context).apply {
+                setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                setOnTouchListener { _, event ->
+                    if (event.actionMasked == MotionEvent.ACTION_DOWN || event.actionMasked == MotionEvent.ACTION_UP) {
+                        SurfaceRuntimeBridge.emit(id, "touch", "${event.rawX.toInt()},${event.rawY.toInt()}")
+                    }
+                    true
+                }
+            }
+            addSurface(
+                id = id,
+                view = blocker,
+                gravity = "center",
+                autoHideMs = autoHideMs,
+                width = WindowManager.LayoutParams.MATCH_PARENT,
+                height = WindowManager.LayoutParams.MATCH_PARENT,
+            )
+        }
+    }
+
+    suspend fun showPie(
+        id: String,
+        items: List<Pair<String, String>>,
+        gravity: String,
+        autoHideMs: Long,
+    ): Boolean {
+        if (!canDraw() || id.isBlank() || items.isEmpty()) return false
+        return presentOnMain(id) {
+            windows.remove(id)
+            val density = context.resources.displayMetrics.density
+            val pie = PieMenuView(context, items.take(12)) { label, action ->
+                SurfaceRuntimeBridge.emit(id, action.ifBlank { label }, label)
+            }.apply {
+                layoutParams = android.view.ViewGroup.LayoutParams((300 * density).toInt(), (300 * density).toInt())
+            }
+            addSurface(
+                id = id,
+                view = pie,
+                gravity = gravity,
+                autoHideMs = autoHideMs,
+                width = (300 * density).toInt(),
+                height = (300 * density).toInt(),
+            )
+        }
+    }
+
+    suspend fun showSlider(
+        id: String,
+        title: String,
+        minValue: Int,
+        maxValue: Int,
+        value: Int,
+        gravity: String,
+        autoHideMs: Long,
+    ): Boolean {
+        if (!canDraw() || id.isBlank() || maxValue <= minValue) return false
+        return presentOnMain(id) {
+            windows.remove(id)
+            val density = context.resources.displayMetrics.density
+            val label = TextView(context).apply {
+                setTextColor(android.graphics.Color.WHITE)
+                text = value.coerceIn(minValue, maxValue).toString()
+            }
+            val seek = SeekBar(context).apply {
+                max = maxValue - minValue
+                progress = value.coerceIn(minValue, maxValue) - minValue
+                layoutParams = LinearLayout.LayoutParams((280 * density).toInt(), LinearLayout.LayoutParams.WRAP_CONTENT)
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                        label.text = (minValue + progress).toString()
+                    }
+                    override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+                    override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                        val selected = minValue + (seekBar?.progress ?: 0)
+                        SurfaceRuntimeBridge.emit(id, "value_changed", selected.toString())
+                    }
+                })
+            }
+            val root = createOverlayBasePanel(context, title, density).apply {
+                addView(label)
+                addView(seek)
+            }
+            addSurface(id, root, gravity, autoHideMs, focusable = true)
+        }
+    }
+
+    suspend fun showToggle(
+        id: String,
+        text: String,
+        checked: Boolean,
+        action: String,
+        gravity: String,
+        autoHideMs: Long,
+    ): Boolean {
+        if (!canDraw() || id.isBlank()) return false
+        return presentOnMain(id) {
+            windows.remove(id)
+            val density = context.resources.displayMetrics.density
+            val root = createOverlayBasePanel(context, "", density).apply {
+                addView(Switch(context).apply {
+                    this.text = text
+                    isChecked = checked
+                    setTextColor(android.graphics.Color.WHITE)
+                    setOnCheckedChangeListener { _, value ->
+                        SurfaceRuntimeBridge.emit(id, action.ifBlank { "toggle" }, value.toString())
+                    }
+                })
+            }
+            addSurface(id, root, gravity, autoHideMs)
+        }
+    }
+
+    suspend fun showImage(
+        id: String,
+        source: String,
+        gravity: String,
+        autoHideMs: Long,
+    ): Boolean {
+        if (!canDraw() || id.isBlank() || source.isBlank()) return false
+        val bitmap = loadOverlayBitmap(context, source) ?: return false
+        return presentOnMain(id) {
+            windows.remove(id)
+            val density = context.resources.displayMetrics.density
+            val view = ImageView(context).apply {
+                setImageBitmap(bitmap)
+                adjustViewBounds = true
+                maxWidth = (360 * density).toInt()
+                maxHeight = (480 * density).toInt()
+                setOnClickListener { SurfaceRuntimeBridge.emit(id, "click", source) }
+            }
+            addSurface(id, view, gravity, autoHideMs)
+        }
+    }
+
+    suspend fun showWeb(
+        id: String,
+        url: String,
+        gravity: String,
+        autoHideMs: Long,
+        javaScript: Boolean,
+    ): Boolean {
+        if (!canDraw() || id.isBlank() || !OverlayWebUrlPolicy.accepts(url)) return false
+        return presentOnMain(id) {
+            windows.remove(id)
+            val density = context.resources.displayMetrics.density
+            val web = WebView(context).apply {
+                configureOverlayWebView(this, javaScript)
+                webViewClient = OverlayWebNavigationClient { finishedUrl ->
+                    SurfaceRuntimeBridge.emit(id, "page_finished", finishedUrl)
+                }
+                loadUrl(url)
+            }
+            addSurface(
+                id = id,
+                view = web,
+                gravity = gravity,
+                autoHideMs = autoHideMs,
+                focusable = true,
+                width = (360 * density).toInt(),
+                height = (520 * density).toInt(),
+            )
+        }
+    }
+
+    suspend fun showDrawBoard(
+        id: String,
+        title: String,
+        gravity: String,
+        autoHideMs: Long,
+    ): Boolean {
+        if (!canDraw() || id.isBlank()) return false
+        return presentOnMain(id) {
+            windows.remove(id)
+            val density = context.resources.displayMetrics.density
+            val board = DrawingBoardView(context).apply {
+                layoutParams = LinearLayout.LayoutParams((320 * density).toInt(), (320 * density).toInt())
+            }
+            val root = createOverlayBasePanel(context, title, density).apply {
+                addView(board)
+                val actions = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    addView(Button(context).apply {
+                        text = "Clear"
+                        setOnClickListener { board.clear(); SurfaceRuntimeBridge.emit(id, "clear") }
+                    })
+                    addView(Button(context).apply {
+                        text = "Save"
+                        setOnClickListener {
+                            val dir = File(context.getExternalFilesDir(null) ?: context.filesDir, "Drawings").apply { mkdirs() }
+                            val file = File(dir, "drawing-${System.currentTimeMillis()}.png")
+                            val ok = board.save(file)
+                            SurfaceRuntimeBridge.emit(id, if (ok) "saved" else "save_failed", if (ok) file.absolutePath else "")
+                        }
+                    })
+                }
+                addView(actions)
+            }
+            addSurface(id, root, gravity, autoHideMs, focusable = true)
+        }
+    }
+
+
+    suspend fun showEdgeGesture(
+        id: String,
+        edge: String,
+        thicknessDp: Int,
+        minDistanceDp: Int,
+        autoHideMs: Long,
+    ): Boolean {
+        if (!canDraw() || id.isBlank()) return false
+        val validEdge = edge in setOf("left", "right", "top", "bottom", "top_left", "top_right", "bottom_left", "bottom_right")
+        if (!validEdge) return false
+        return presentOnMain(id) {
+            windows.remove(id)
+            val density = context.resources.displayMetrics.density
+            val thickness = (thicknessDp.coerceIn(4, 96) * density).toInt()
+            val corner = edge.contains("_")
+            val width = when {
+                corner -> thickness * 3
+                edge == "left" || edge == "right" -> thickness
+                else -> WindowManager.LayoutParams.MATCH_PARENT
+            }
+            val height = when {
+                corner -> thickness * 3
+                edge == "top" || edge == "bottom" -> thickness
+                else -> WindowManager.LayoutParams.MATCH_PARENT
+            }
+            val view = EdgeGestureView(
+                context = context,
+                edge = edge,
+                minDistancePx = minDistanceDp.coerceIn(8, 400) * density,
+            ) { action, value ->
+                SurfaceRuntimeBridge.emit(id, action, value)
+            }
+            addSurface(
+                id = id,
+                view = view,
+                gravity = edge,
+                autoHideMs = autoHideMs,
+                width = width,
+                height = height,
+            )
+        }
+    }
+
+    suspend fun showRegionSelector(
+        id: String,
+        autoHideMs: Long,
+        onSelected: ((Int, Int, Int, Int) -> Unit)? = null,
+    ): Boolean {
+        if (!canDraw() || id.isBlank()) return false
+        return presentOnMain(id) {
+            windows.remove(id)
+            val view = RegionSelectorView(context) { left, top, right, bottom ->
+                SurfaceRuntimeBridge.emit(
+                    id,
+                    "region_selected",
+                    listOf(left, top, right, bottom).joinToString(","),
+                )
+                hide(id)
+                onSelected?.invoke(left, top, right, bottom)
+            }
+            addSurface(
+                id = id,
+                view = view,
+                gravity = "center",
+                autoHideMs = autoHideMs,
+                focusable = true,
+                width = WindowManager.LayoutParams.MATCH_PARENT,
+                height = WindowManager.LayoutParams.MATCH_PARENT,
+            )
+        }
+    }
+
+
+    suspend fun showScreenFlash(
+        id: String,
+        color: Int,
+        alpha: Int,
+        durationMs: Long,
+    ): Boolean {
+        if (!canDraw() || id.isBlank()) return false
+        return presentOnMain(id) {
+            windows.remove(id)
+            val view = View(context).apply {
+                setBackgroundColor(
+                    android.graphics.Color.argb(
+                        alpha.coerceIn(0, 255),
+                        android.graphics.Color.red(color),
+                        android.graphics.Color.green(color),
+                        android.graphics.Color.blue(color),
+                    )
+                )
+            }
+            val attached = addSurface(
+                id = id,
+                view = view,
+                gravity = "center",
+                autoHideMs = durationMs.coerceIn(50L, 60_000L),
+                width = WindowManager.LayoutParams.MATCH_PARENT,
+                height = WindowManager.LayoutParams.MATCH_PARENT,
+                touchable = false,
+            )
+            if (attached) SurfaceRuntimeBridge.emit(id, "flash_shown")
+            attached
+        }
+    }
+
+    suspend fun showDanmu(
+        id: String,
+        text: String,
+        color: Int,
+        textSizeSp: Float,
+        durationMs: Long,
+        gravity: String,
+    ): Boolean {
+        if (!canDraw() || id.isBlank() || text.isBlank()) return false
+        return presentOnMain(id) {
+            windows.remove(id)
+            val view = TextView(context).apply {
+                this.text = text
+                setTextColor(color)
+                textSize = textSizeSp.coerceIn(8f, 72f)
+                setShadowLayer(4f, 1f, 1f, android.graphics.Color.BLACK)
+                setSingleLine(true)
+                setPadding(8, 4, 8, 4)
+            }
+            val duration = durationMs.coerceIn(500L, 120_000L)
+            val attached = addSurface(
+                id = id,
+                view = view,
+                gravity = gravity,
+                autoHideMs = duration + 500L,
+                touchable = false,
+            )
+            if (attached) view.post {
+                val screenWidth = context.resources.displayMetrics.widthPixels.toFloat()
+                view.translationX = screenWidth
+                view.animate()
+                    .translationX(-screenWidth - view.width.toFloat())
+                    .setDuration(duration)
+                    .withEndAction {
+                        SurfaceRuntimeBridge.emit(id, "danmu_finished", text)
+                        hide(id)
+                    }
+                    .start()
+            }
+            if (attached) SurfaceRuntimeBridge.emit(id, "danmu_started", text)
+            attached
+        }
+    }
+
+
+    /** UI overlay cleanup is scheduled outside the presentation/result contract. */
+    private fun dismissRecordedGestureOnNextFrame(id: String) {
+        main.post { windows.remove(id) }
+    }
+
+    suspend fun showGestureRecorder(
+        id: String,
+        maxPoints: Int,
+        autoHideMs: Long,
+        dismissOnRecord: Boolean = false,
+    ): Boolean {
+        if (!canDraw() || id.isBlank()) return false
+        return presentOnMain(id) {
+            windows.remove(id)
+            val view = GestureRecorderView(
+                context = context,
+                maxPoints = maxPoints.coerceIn(16, 4096),
+            ) { path ->
+                recordedGestures[id] = path
+                SurfaceRuntimeBridge.emit(id, "gesture_recorded", path)
+                // Dismiss after touch delivery, without changing existing automation recorders.
+                if (dismissOnRecord) dismissRecordedGestureOnNextFrame(id)
+            }
+            val attached = addSurface(
+                id = id,
+                view = view,
+                gravity = "center",
+                autoHideMs = autoHideMs,
+                focusable = true,
+                width = WindowManager.LayoutParams.MATCH_PARENT,
+                height = WindowManager.LayoutParams.MATCH_PARENT,
+            )
+            if (attached) SurfaceRuntimeBridge.emit(id, "gesture_recording_started")
+            attached
+        }
+    }
+
+    suspend fun stopGestureRecorder(id: String): Boolean = withContext(Dispatchers.Main.immediate) {
+        val recorder = windows.view(id) as? GestureRecorderView ?: return@withContext false
+        recorder.finishRecording()
+        val removed = windows.remove(id)
+        if (removed) SurfaceRuntimeBridge.emit(id, "gesture_recording_stopped")
+        removed
+    }
+
+    fun recordedGesture(id: String): String? = recordedGestures[id]
+
+    fun clearRecordedGesture(id: String): Boolean = recordedGestures.remove(id) != null
+
+
+    fun createTaskerScene(id: String, modelJson: String): Boolean {
+        if (id.isBlank() || modelJson.isBlank()) return false
+        return runCatching {
+            JSONObject(modelJson)
+            taskerSceneModels[id] = modelJson
+            true
+        }.getOrDefault(false)
+    }
+
+    suspend fun showTaskerScene(
+        id: String,
+        title: String,
+        modelJson: String,
+        gravity: String,
+        autoHideMs: Long,
+    ): Boolean {
+        if (!canDraw() || id.isBlank()) return false
+        val resolved = modelJson.takeIf { it.isNotBlank() } ?: taskerSceneModels[id] ?: return false
+        val model = runCatching { JSONObject(resolved) }.getOrNull() ?: return false
+        taskerSceneModels[id] = resolved
+        return presentOnMain(id) {
+            windows.remove(id)
+            val density = context.resources.displayMetrics.density
+            val content = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+            }
+            val elements = model.optJSONArray("elements") ?: JSONArray()
+            for (index in 0 until elements.length()) {
+                val item = elements.optJSONObject(index) ?: continue
+                val kind = item.optString("kind")
+                val elementId = item.optString("id", "element_" + index)
+                val label = item.optString("label")
+                val value = item.optString("value")
+                val clickTask = item.optString("clickTask")
+                val longClickTask = item.optString("longClickTask")
+                fun emitTask(taskId: String, action: String, extra: String = "") {
+                    if (taskId.isBlank()) return
+                    SurfaceRuntimeBridge.emit(
+                        id,
+                        "task:" + taskId,
+                        elementId + if (extra.isBlank()) "" else ":" + extra,
+                    )
+                    SurfaceRuntimeBridge.emit(id, action, elementId)
+                }
+                when (kind) {
+                    "button" -> content.addView(Button(context).apply {
+                        text = label.ifBlank { elementId }
+                        setOnClickListener { emitTask(clickTask, "scene_click") }
+                        if (longClickTask.isNotBlank()) setOnLongClickListener {
+                            emitTask(longClickTask, "scene_long_click")
+                            true
+                        }
+                    })
+                    "text" -> content.addView(TextView(context).apply {
+                        text = value.ifBlank { label.ifBlank { elementId } }
+                        setTextColor(android.graphics.Color.WHITE)
+                        textSize = 15f
+                        setPadding((8 * density).toInt(), (6 * density).toInt(), (8 * density).toInt(), (6 * density).toInt())
+                        if (clickTask.isNotBlank()) setOnClickListener { emitTask(clickTask, "scene_click") }
+                        if (longClickTask.isNotBlank()) setOnLongClickListener {
+                            emitTask(longClickTask, "scene_long_click")
+                            true
+                        }
+                    })
+                    "input" -> content.addView(EditText(context).apply {
+                        hint = label
+                        setText(value)
+                        setTextColor(android.graphics.Color.WHITE)
+                        setHintTextColor(0xFF9AA0A6.toInt())
+                        setOnFocusChangeListener { _, hasFocus ->
+                            if (!hasFocus) emitTask(clickTask, "scene_input", text.toString())
+                        }
+                    })
+                    "image" -> content.addView(ImageView(context).apply {
+                        adjustViewBounds = true
+                        value.takeIf(String::isNotBlank)?.let { source ->
+                            loadOverlayBitmap(context, source)?.let(::setImageBitmap)
+                        }
+                        if (clickTask.isNotBlank()) setOnClickListener { emitTask(clickTask, "scene_click") }
+                        if (longClickTask.isNotBlank()) setOnLongClickListener {
+                            emitTask(longClickTask, "scene_long_click")
+                            true
+                        }
+                    })
+                    "list", "spinner" -> {
+                        val items = item.optJSONArray("items") ?: JSONArray()
+                        val group = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+                        for (itemIndex in 0 until items.length()) {
+                            val itemText = items.optString(itemIndex)
+                            group.addView(Button(context).apply {
+                                text = itemText
+                                setOnClickListener { emitTask(clickTask, "scene_item", itemText) }
+                            })
+                        }
+                        content.addView(group)
+                    }
+                    "slider" -> content.addView(SeekBar(context).apply {
+                        max = item.optInt("max", 100).coerceAtLeast(1)
+                        progress = item.optInt("progress", 0).coerceIn(0, max)
+                        setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) = Unit
+                            override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+                            override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                                emitTask(clickTask, "scene_value", progress.toString())
+                            }
+                        })
+                    })
+                    "toggle", "switch", "checkbox" -> content.addView(Switch(context).apply {
+                        text = label.ifBlank { elementId }
+                        isChecked = item.optBoolean("checked", false)
+                        setTextColor(android.graphics.Color.WHITE)
+                        setOnCheckedChangeListener { _, checked ->
+                            emitTask(clickTask, "scene_value", checked.toString())
+                        }
+                    })
+                    "web" -> content.addView(WebView(context).apply {
+                        configureOverlayWebView(this, false)
+                        webViewClient = OverlayWebNavigationClient()
+                        if (OverlayWebUrlPolicy.accepts(value)) loadUrl(value)
+                        else loadDataWithBaseURL(null, value, "text/html", "UTF-8", null)
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            (320 * density).toInt(),
+                        )
+                    })
+                    else -> if (label.isNotBlank() || value.isNotBlank()) {
+                        content.addView(TextView(context).apply {
+                            text = listOf(label, value).filter(String::isNotBlank).joinToString(" ")
+                            setTextColor(0xFFE8EAED.toInt())
+                        })
+                    }
+                }
+            }
+            val root = createOverlayBasePanel(context, title.ifBlank { model.optString("name") }, density).apply {
+                addView(
+                    ScrollView(context).apply { addView(content) },
+                    LinearLayout.LayoutParams(
+                        (360 * density).toInt(),
+                        (520 * density).toInt(),
+                    ),
+                )
+            }
+            val attached = addSurface(id, root, gravity, autoHideMs)
+            if (attached) SurfaceRuntimeBridge.emit(id, "scene_shown")
+            attached
+        }
+    }
+
+    suspend fun destroyTaskerScene(id: String): Boolean {
+        if (id.isBlank()) return false
+        val existed = taskerSceneModels.containsKey(id)
+        val visible = isShown(id)
+        val hidden = !visible || hideConfirmed(id)
+        if (hidden) taskerSceneModels.remove(id)
+        return (existed || visible) && hidden
+    }
+
+    suspend fun showEdgeLighting(
+        id: String,
+        color: Int,
+        thicknessDp: Int,
+        autoHideMs: Long,
+    ): Boolean {
+        if (!canDraw() || id.isBlank()) return false
+        return presentOnMain(id) {
+            windows.remove(id)
+            val density = context.resources.displayMetrics.density
+            val thickness = (thicknessDp.coerceIn(1, 48) * density).toInt()
+            val view = EdgeLightingView(context, color, thickness)
+            addSurface(
+                id = id,
+                view = view,
+                gravity = "center",
+                autoHideMs = autoHideMs.coerceAtLeast(250L),
+                width = WindowManager.LayoutParams.MATCH_PARENT,
+                height = WindowManager.LayoutParams.MATCH_PARENT,
+                touchable = false,
+            )
+        }
+    }
+
+    suspend fun showProgress(
+        id: String,
+        title: String,
+        text: String,
+        progress: Int,
+        indeterminate: Boolean,
+        gravity: String,
+        autoHideMs: Long,
+    ): Boolean {
+        if (!canDraw() || id.isBlank()) return false
+        return presentOnMain(id) {
+            windows.remove(id)
+            val density = context.resources.displayMetrics.density
+            val root = createOverlayBasePanel(context, title, density).apply {
+                if (text.isNotBlank()) addView(TextView(context).apply {
+                    this.text = text
+                    setTextColor(0xFFE8EAED.toInt())
+                })
+                addView(ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
+                    this.isIndeterminate = indeterminate
+                    max = 100
+                    this.progress = progress.coerceIn(0, 100)
+                    layoutParams = LinearLayout.LayoutParams((260 * density).toInt(), LinearLayout.LayoutParams.WRAP_CONTENT)
+                })
+            }
+            addSurface(id, root, gravity, autoHideMs)
+        }
+    }
+
+    suspend fun showSidebar(
+        id: String,
+        title: String,
+        items: List<Pair<String, String>>,
+        side: String,
+        autoHideMs: Long,
+    ): Boolean = showButtonGrid(
+        id = id,
+        title = title,
+        items = items,
+        columns = 1,
+        gravity = if (side == "right") "top_right" else "top_left",
+        autoHideMs = autoHideMs,
+    )
+
+    /**
+     * Shared UI dispatcher and failure contract for every interactive overlay.
+     * Never report that a window was shown before WindowManager.addView succeeds.
+     */
+    private suspend fun presentOnMain(id: String, render: () -> Boolean): Boolean =
+        withContext(Dispatchers.Main.immediate) {
+            try {
+                render()
+            } catch (error: Exception) {
+                SurfaceRuntimeBridge.emit(id, "show_failed", error.message.orEmpty())
+                false
             }
         }
-        return true
+
+    private fun addSurface(
+        id: String,
+        view: View,
+        gravity: String,
+        autoHideMs: Long,
+        focusable: Boolean = false,
+        width: Int = WindowManager.LayoutParams.WRAP_CONTENT,
+        height: Int = WindowManager.LayoutParams.WRAP_CONTENT,
+        touchable: Boolean = true,
+    ): Boolean = windows.add(id, view, gravityValue(gravity), autoHideMs, focusable, width, height, touchable)
+
+    /** Await the actual removal for workflow actions (callbacks may still call hide()). */
+    suspend fun hideConfirmed(id: String): Boolean = withContext(Dispatchers.Main.immediate) {
+        if (id.isBlank() || !windows.contains(id)) false
+        else {
+            windows.remove(id)
+        }
+    }
+
+    suspend fun hideAllConfirmed(): Boolean = withContext(Dispatchers.Main.immediate) {
+        windows.removeAll()
     }
 
     fun hide(id: String): Boolean {
         if (id.isBlank()) return false
-        val existed = surfaces.containsKey(id)
-        main.post { hideInternal(id) }
+        val existed = windows.contains(id)
+        main.post { windows.remove(id) }
         return existed
     }
 
     fun hideAll() {
-        main.post { surfaces.keys.toList().forEach(::hideInternal) }
+        main.post { windows.removeAll() }
     }
 
-    fun isShown(id: String): Boolean = surfaces.containsKey(id)
-
-    private fun hideInternal(id: String) {
-        val view = surfaces.remove(id) ?: return
-        runCatching { windowManager.removeView(view) }
-        SurfaceRuntimeBridge.emit(id, "hidden")
-    }
+    fun isShown(id: String): Boolean = windows.contains(id)
 }

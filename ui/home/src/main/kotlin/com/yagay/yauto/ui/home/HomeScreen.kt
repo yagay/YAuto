@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import com.yagay.yauto.ui.design.PageBackHandler
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
@@ -46,6 +47,7 @@ fun MacroHomeScreen(
     onDeleteAutomation: (Automation) -> Unit,
     onImport: () -> Unit,
     onRunManual: () -> Unit,
+    onTestSavedAutomation: (String) -> Unit,
     onOpenDiagnostics: () -> Unit,
     flows: List<Flow> = emptyList(),
     onNewFlow: () -> Unit = {},
@@ -57,9 +59,17 @@ fun MacroHomeScreen(
     onRestore: () -> Unit = {},
 ) {
     var tab by rememberSaveable { mutableStateOf(HomeTab.HOME) }
-    BackHandler(enabled = tab != HomeTab.HOME) { tab = HomeTab.HOME }
     var automationToDelete by remember { mutableStateOf<Automation?>(null) }
     var flowToDelete by remember { mutableStateOf<Flow?>(null) }
+    var showTestCenter by rememberSaveable { mutableStateOf(false) }
+    var pendingAutomationTest by rememberSaveable { mutableStateOf<String?>(null) }
+
+    // The previous visited tab is a destination, not an alias for the dashboard.
+    PageBackHandler(
+        enabled = tab != HomeTab.HOME && automationToDelete == null && flowToDelete == null,
+    ) {
+        tab = HomeTab.HOME
+    }
 
     Scaffold(
         topBar = {
@@ -125,7 +135,7 @@ fun MacroHomeScreen(
                 onSettings = onOpenSettings,
                 onBackup = onBackup,
                 onRestore = onRestore,
-                onManual = onRunManual,
+                onManual = { showTestCenter = true },
                 onShowAutomations = { tab = HomeTab.AUTOMATIONS },
                 onShowFlows = { tab = HomeTab.FLOWS },
             )
@@ -153,10 +163,38 @@ fun MacroHomeScreen(
                 onSettings = onOpenSettings,
                 onBackup = onBackup,
                 onRestore = onRestore,
-                onManual = onRunManual,
+                onManual = { showTestCenter = true },
             )
         }
     }
+
+    HomeTestCenterDialogs(
+        visible = showTestCenter,
+        pendingAutomationId = pendingAutomationTest,
+        automations = automations,
+        onDismiss = { showTestCenter = false },
+        onChooseAutomation = { id ->
+            showTestCenter = false
+            pendingAutomationTest = id
+        },
+        onDismissConfirmation = { pendingAutomationTest = null },
+        onTestAutomation = { id ->
+            pendingAutomationTest = null
+            onTestSavedAutomation(id)
+        },
+        onRunManual = {
+            showTestCenter = false
+            onRunManual()
+        },
+        onOpenDiagnostics = {
+            showTestCenter = false
+            onOpenDiagnostics()
+        },
+        onOpenSettings = {
+            showTestCenter = false
+            onOpenSettings()
+        },
+    )
 
     automationToDelete?.let { automation ->
         ConfirmDeleteDialog(
@@ -411,7 +449,7 @@ private fun SettingsPage(
         }
         item { SettingsRow(stringResource(R.string.settings_backup_workspace), stringResource(R.string.settings_backup_workspace_subtitle), onBackup) }
         item { SettingsRow(stringResource(R.string.settings_restore_workspace), stringResource(R.string.settings_restore_workspace_subtitle), onRestore) }
-        item { SettingsRow(stringResource(R.string.settings_manual_test_event), stringResource(R.string.settings_manual_test_event_subtitle), onManual) }
+        item { SettingsRow(stringResource(R.string.test_center_title), stringResource(R.string.test_center_settings_subtitle), onManual) }
     }
 }
 

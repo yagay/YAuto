@@ -49,6 +49,7 @@ fun WorkspaceData.featureIds(): Set<String> = buildSet {
             is PredicateNode.All -> node.children.forEach(::predicate)
             is PredicateNode.Any -> node.children.forEach(::predicate)
             is PredicateNode.None -> node.children.forEach(::predicate)
+            is PredicateNode.Xor -> node.children.forEach(::predicate)
             else -> Unit
         }
     }
@@ -62,6 +63,7 @@ fun WorkspaceData.featureIds(): Set<String> = buildSet {
             is ActionNode.While -> predicate(node.condition)
             is ActionNode.DoWhile -> predicate(node.condition)
             is ActionNode.WaitUntil -> predicate(node.condition)
+            is ActionNode.WaitEvent -> addAll(node.events.map { it.typeId })
             else -> Unit
         }
     }

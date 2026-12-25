@@ -38,10 +38,8 @@ class PrivilegedAndroidFeaturePackTest {
     @Test fun `privileged descriptors expose language neutral backend choices`() {
         val registry = FeatureRegistry().apply { install(PrivilegedAndroidFeaturePack()) }
         val descriptor = requireNotNull(registry.descriptor("android.app.clear_data"))
-        val backend = descriptor.fields.filterIsInstance<FieldSchema.Choice>()
-            .first { it.key == FEATURE_BACKEND_CONFIG_KEY }
-        assertEquals(listOf("auto", "root", "shizuku"), backend.options)
-        assertEquals(FEATURE_BACKEND_CONFIG_KEY, backend.label)
+        assertTrue(descriptor.fields.none { it.key == FEATURE_BACKEND_CONFIG_KEY })
+        assertTrue(descriptor.fields.none { it.key == FEATURE_METHOD_CONFIG_KEY })
         assertEquals(
             listOf("root", "shizuku"),
             descriptor.resolvedImplementationOptions().mapNotNull { it.backendId },
@@ -55,9 +53,8 @@ class PrivilegedAndroidFeaturePackTest {
     @Test fun `system ui exposes LSPosed Root and Shizuku implementations`() {
         val registry = FeatureRegistry().apply { install(SystemFeaturePack()) }
         val descriptor = requireNotNull(registry.descriptor(SystemOperations.SLEEP))
-        val backend = descriptor.fields.filterIsInstance<FieldSchema.Choice>()
-            .first { it.key == FEATURE_BACKEND_CONFIG_KEY }
-        assertEquals(listOf("auto", "lsposed", "root", "shizuku"), backend.options)
+        assertTrue(descriptor.fields.none { it.key == FEATURE_BACKEND_CONFIG_KEY })
+        assertTrue(descriptor.fields.none { it.key == FEATURE_METHOD_CONFIG_KEY })
         val implementations = descriptor.resolvedImplementationOptions()
         assertEquals(listOf("lsposed", "root", "shizuku"), implementations.mapNotNull { it.backendId })
         assertTrue(implementations.first { it.backendId == "lsposed" }.restartRequired)
@@ -101,32 +98,34 @@ class PrivilegedAndroidFeaturePackTest {
         assertEquals("shizuku", captured?.preferredBackendId)
     }
 
-    @Test fun `broker auto falls back but explicit backend stays strict`() = runBlocking {
+    @Test fun `broker uses Shizuku only when root is unavailable and backend pin stays strict`() = runBlocking {
         class FakeBackend(
             override val id: String,
             override val priority: Int,
             private val succeeds: Boolean,
+            private val available: Boolean = true,
         ) : CapabilityBackend {
-            override suspend fun isAvailable(environment: RuntimeEnvironment) = true
+            override suspend fun isAvailable(environment: RuntimeEnvironment) = available
             override fun supports(request: CapabilityRequest, environment: RuntimeEnvironment) =
                 request.capability == CapabilityIds.PRIVILEGED_SHELL
             override suspend fun execute(request: CapabilityRequest, environment: RuntimeEnvironment) =
-                CapabilityResult(succeeds, message = if (succeeds) null else "$id failed")
+                CapabilityResult(succeeds, message = if (succeeds) null else "$id unavailable",
+                    failureKind = if (succeeds) null else com.yagay.yauto.core.capability.CapabilityFailureKind.BACKEND_UNAVAILABLE)
         }
 
         val broker = CapabilityBroker(
             environmentProvider = { RuntimeEnvironment(31) },
-            backends = listOf(FakeBackend("root", 80, false), FakeBackend("shizuku", 70, true)),
+            backends = listOf(FakeBackend("root", 80, false, available = false), FakeBackend("shizuku", 70, true)),
         )
         val auto = broker.execute(CapabilityRequest(CapabilityIds.PRIVILEGED_SHELL, "test"))
         assertTrue(auto.success)
         assertEquals("shizuku", auto.backendId)
-        assertEquals(listOf("root", "shizuku"), auto.attempts.map { it.backendId })
+        assertEquals(listOf("shizuku"), auto.attempts.map { it.backendId })
 
         val rootOnly = broker.execute(CapabilityRequest(CapabilityIds.PRIVILEGED_SHELL, "test", preferredBackendId = "root"))
         assertFalse(rootOnly.success)
-        assertEquals("root", rootOnly.backendId)
-        assertEquals(listOf("root"), rootOnly.attempts.map { it.backendId })
+        assertNull(rootOnly.backendId)
+        assertTrue(rootOnly.attempts.isEmpty())
     }
 
     @Test fun `invalid package fails before capability invocation`() = runBlocking {

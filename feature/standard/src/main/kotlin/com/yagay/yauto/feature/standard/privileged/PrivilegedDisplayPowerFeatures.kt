@@ -45,11 +45,14 @@ internal object PrivilegedDisplayPowerFeatures {
                 "Dark theme",
                 "Set Android system night mode to light, dark or automatic",
                 FeatureCategory.DISPLAY,
-                fields = listOf(FieldSchema.Choice("mode", "Mode", true, listOf("light", "dark", "auto"))),
+                fields = listOf(FieldSchema.Choice("mode", "Mode", true, listOf("light", "dark", "auto", "toggle"))),
                 keywords = setOf("dark mode", "night mode", "theme"),
                 behaviors = mapOf("mode" to FieldBehavior(defaultValue = ConfigValue.StringValue("auto"))),
             )
         ) { feature, _ ->
+            if (feature.config.string("mode", "auto") == "toggle") {
+                return@privilegedCommandFeature """state=${'$'}(cmd uimode night); case "${'$'}state" in *"Night mode: yes"*) cmd uimode night no ;; *"Night mode: no"*) cmd uimode night yes ;; *) echo "Night mode state unavailable or automatic" >&2; exit 1 ;; esac"""
+            }
             val mode = when (feature.config.string("mode", "auto")) {
                 "light" -> "no"
                 "dark" -> "yes"
