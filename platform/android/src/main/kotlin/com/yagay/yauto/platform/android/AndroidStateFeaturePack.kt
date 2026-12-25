@@ -3,7 +3,6 @@ package com.yagay.yauto.platform.android
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.location.LocationManager
 import android.media.AudioManager
@@ -69,13 +68,8 @@ class SystemAndroidStateReader(context: Context) : AndroidStateReader {
             if (caps.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH)) add("bluetooth")
         }
     }
-    @Suppress("DEPRECATION")
-    override fun appInstalled(packageName: String): Boolean = try {
-        context.packageManager.getApplicationInfo(packageName, 0)
-        true
-    } catch (_: PackageManager.NameNotFoundException) {
-        false
-    }
+    override fun appInstalled(packageName: String): Boolean =
+        isPackageInstalled(context.packageManager, packageName)
 
     override fun mediaVolumePercent(): Double? {
         val audio = context.getSystemService(AudioManager::class.java)
@@ -173,8 +167,7 @@ class AndroidStateFeaturePack(private val reader: AndroidStateReader) : FeatureP
         state(registry, "app_installed", "App installed", FeatureCategory.APP,
             listOf(FieldSchema.AppPicker("package", "App / package", true), FieldSchema.Toggle("value", "Installed"))) { config, ctx ->
             val pkg = config.string("package").resolveVariables(ctx.variables).trim()
-            require(pkg.isNotEmpty()) { "Package is empty" }
-            reader.appInstalled(pkg) == config.boolean("value", true)
+            isValidPackageName(pkg) && reader.appInstalled(pkg) == config.boolean("value", true)
         }
         numericState(registry, "media_volume", "Media volume", FeatureCategory.AUDIO, reader::mediaVolumePercent)
         state(registry, "brightness", "Screen brightness", FeatureCategory.DISPLAY,

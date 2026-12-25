@@ -18,6 +18,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Mutex
@@ -26,35 +27,45 @@ import kotlin.coroutines.resume
 
 class XposedBackend(context: Context) : CapabilityBackend, XposedBridgeContract, DiagnosticCollector {
     private val context = context.applicationContext
-    @Volatile private var connected = false
     private val availabilityMutex = Mutex()
     private val transportProbeMutex = Mutex()
-    @Volatile private var lastProbeMs = 0L
-    @Volatile private var lastProbeSuccess = false
+    @Volatile private var lastProbe: XposedBridgeProbeSample? = null
     private val systemEventAuthToken = UUID.randomUUID().toString().also(XposedEventAuth::expect)
     override val id = "lsposed"
     override val priority = 90
     override val protocolVersion = SystemBridgeProtocol.VERSION
 
-    override fun isConnected() = connected
+    override fun isConnected() =
+        lastProbe?.let { it.outcome == XposedBridgeProbe.READY && it.isFresh(monotonicMs()) } == true
     override fun supportedOperations() = PrivilegedOperationContract.lsposedSystemUiOperations + SystemOperations.GOOGLE_CIRCLE_SEARCH
 
-    override suspend fun isAvailable(environment: RuntimeEnvironment): Boolean {
-        val now = System.nanoTime() / 1_000_000L
-        fun cached(at: Long): Boolean =
-            lastProbeMs != 0L && at - lastProbeMs in
-                0L..(if (lastProbeSuccess) 10_000L else 2_000L)
-        if (cached(now)) return lastProbeSuccess
-        return availabilityMutex.withLock {
-            if (cached(System.nanoTime() / 1_000_000L)) lastProbeSuccess
-            else {
-                val ok = requestSystem(SystemBridgeProtocol.PING)?.getBoolean("success") == true
-                lastProbeSuccess = ok
-                lastProbeMs = System.nanoTime() / 1_000_000L
-                ok
-            }
+    override suspend fun isAvailable(environment: RuntimeEnvironment): Boolean =
+        probeSystemBridge() == XposedBridgeProbe.READY
+
+    private suspend fun probeSystemBridge(force: Boolean = false): XposedBridgeProbe = availabilityMutex.withLock {
+        if (!force) lastProbe?.takeIf { it.isFresh(monotonicMs()) }?.let { return@withLock it.outcome }
+        var outcome = pingSystemBridge()
+        // Refreshing diagnostics permits one retry for a process that is waking up.
+        // Never repeat a rejected, mismatched or denied request.
+        if (force && outcome.retryable) {
+            delay(250)
+            outcome = pingSystemBridge()
         }
+        val previous = lastProbe?.outcome
+        lastProbe = XposedBridgeProbeSample(outcome, monotonicMs())
+        if (force || previous != outcome) Log.i("YAutoBridge", "system_server PING: ${outcome.name}")
+        outcome
     }
+
+    private suspend fun pingSystemBridge(): XposedBridgeProbe = orderedBridgeReply(
+        Intent(SystemBridgeProtocol.ACTION)
+            .setPackage("android")
+            .putExtra("version", protocolVersion)
+            .putExtra("operation", SystemBridgeProtocol.PING),
+        requestTimeoutMs = 2_500L,
+    ).outcome
+
+    private fun monotonicMs() = System.nanoTime() / 1_000_000L
 
     suspend fun setSystemEventSubscriptions(eventTypes: Set<String>): Boolean {
         val safe = eventTypes
@@ -71,7 +82,7 @@ class XposedBackend(context: Context) : CapabilityBackend, XposedBridgeContract,
                 .putExtra("operation", SystemBridgeProtocol.SYSTEM_EVENT_SUBSCRIPTIONS_SET)
                 .putStringArrayListExtra("eventTypes", safe)
                 .putExtra(XposedEventAuth.EXTRA_TOKEN, systemEventAuthToken)
-        ).also { connected = it != null }
+        )
         return result?.getBoolean("success") == true
     }
 
@@ -139,7 +150,7 @@ class XposedBackend(context: Context) : CapabilityBackend, XposedBridgeContract,
                 .putExtra("operation", SystemBridgeProtocol.HARDWARE_KEY_CAPTURE_START)
                 .putExtra("timeoutMs", timeoutMs.coerceIn(1_000L, 60_000L))
                 .putExtra(XposedEventAuth.EXTRA_TOKEN, systemEventAuthToken)
-        , requestTimeoutMs = 5_000L).also { connected = it != null }
+        , requestTimeoutMs = 5_000L)
         val success = result?.getBoolean("success") == true
         // Device-local diagnostics only. Never log the authenticated token.
         // A previous silent failure made an unavailable system_server Hook
@@ -236,8 +247,7 @@ class XposedBackend(context: Context) : CapabilityBackend, XposedBridgeContract,
         }
         if (result == null) {
             // A process restart invalidates a previously cached Hook handshake.
-            lastProbeMs = 0L
-            lastProbeSuccess = false
+            lastProbe = null
         }
         return CapabilityResult(
             success = success,
@@ -265,7 +275,7 @@ class XposedBackend(context: Context) : CapabilityBackend, XposedBridgeContract,
                 else -> Unit
             }
         }
-        return orderedRequest(intent).also { connected = it != null }
+        return orderedRequest(intent)
     }
 
     private suspend fun requestPackageBehavior(request: CapabilityRequest): Bundle? {
@@ -282,7 +292,7 @@ class XposedBackend(context: Context) : CapabilityBackend, XposedBridgeContract,
             .putExtra("behavior", request.payload.string("behavior"))
             .putExtra("enabled", request.payload["enabled"] is ConfigValue.BooleanValue &&
                 (request.payload["enabled"] as ConfigValue.BooleanValue).value)
-        return orderedRequest(intent).also { connected = it != null }
+        return orderedRequest(intent)
     }
 
     private suspend fun requestHook(request: CapabilityRequest): Bundle? {
@@ -360,15 +370,25 @@ class XposedBackend(context: Context) : CapabilityBackend, XposedBridgeContract,
         return result
     }
 
+    private data class OrderedBridgeReply(val data: Bundle?, val outcome: XposedBridgeProbe)
+
     private suspend fun orderedRequest(intent: Intent, requestTimeoutMs: Long = 2_500L): Bundle? =
+        orderedBridgeReply(intent, requestTimeoutMs).data
+
+    private suspend fun orderedBridgeReply(intent: Intent, requestTimeoutMs: Long): OrderedBridgeReply =
         withTimeoutOrNull(requestTimeoutMs) {
             suspendCancellableCoroutine { continuation ->
                 val receiver = object : BroadcastReceiver() {
                     override fun onReceive(context: Context?, intent: Intent?) {
+                        if (!continuation.isActive) return
                         val data = getResultExtras(false)
-                        if (continuation.isActive) {
-                            continuation.resume(data?.takeIf { it.getInt("version") == protocolVersion })
-                        }
+                        val version = data?.takeIf { it.containsKey("version") }?.getInt("version")
+                        continuation.resume(OrderedBridgeReply(
+                            data = data?.takeIf { version == protocolVersion },
+                            outcome = XposedBridgeProbe.fromReply(
+                                protocolVersion, version, data?.getBoolean("success") == true,
+                            ),
+                        ))
                     }
                 }
                 try {
@@ -382,27 +402,25 @@ class XposedBackend(context: Context) : CapabilityBackend, XposedBridgeContract,
                         null,
                     )
                 } catch (error: Exception) {
-                    // OEM SecurityException/TransactionTooLargeException must
-                    // not crash settings, key capture or the diagnostic panel.
-                    android.util.Log.w("YAutoBridge", "Ordered bridge request failed: " +
-                        error.javaClass.simpleName)
-                    if (continuation.isActive) continuation.resume(null)
+                    // OEM policy or transport failures must not crash settings or automation.
+                    Log.w("YAutoBridge", "Ordered bridge request failed: " + error.javaClass.simpleName)
+                    if (continuation.isActive) continuation.resume(OrderedBridgeReply(
+                        data = null,
+                        outcome = if (error is SecurityException) XposedBridgeProbe.SEND_DENIED else XposedBridgeProbe.SEND_FAILED,
+                    ))
                 }
             }
-        }
+        } ?: OrderedBridgeReply(null, XposedBridgeProbe.TIMEOUT)
 
-    override suspend fun status(): CollectorStatus {
-        val available = isAvailable(RuntimeEnvironment(android.os.Build.VERSION.SDK_INT))
-        return CollectorStatus(
-            id,
-            available,
-            if (available) userText("diagnostics.xposed.connected") else userText("diagnostics.xposed.scope_required"),
-        )
-    }
+    override suspend fun status(): CollectorStatus = probeSystemBridge().toCollectorStatus()
+
+    private fun XposedBridgeProbe.toCollectorStatus() =
+        CollectorStatus(id, this == XposedBridgeProbe.READY, userText(messageKey))
 
     override suspend fun collect(context: DiagnosticContext): List<DiagnosticRecord> {
-        val permissionStatus = status()
-        val probeResult = if (permissionStatus.available) {
+        val bridge = probeSystemBridge(force = true)
+        val bridgeStatus = bridge.toCollectorStatus()
+        val probeResult = if (bridgeStatus.available) {
             try {
                 probeSystemEventDelivery()
             } catch (cancelled: CancellationException) {
@@ -420,8 +438,9 @@ class XposedBackend(context: Context) : CapabilityBackend, XposedBridgeContract,
                 DiagnosticSource.LSPOSED,
                 System.currentTimeMillis(),
                 title = userText("diagnostics.xposed.title"),
-                message = permissionStatus.message.orEmpty(),
+                message = bridgeStatus.message.orEmpty(),
                 context = context,
+                attributes = mapOf("ping" to bridge.name, "expectedProtocol" to protocolVersion.toString()),
             ),
             DiagnosticRecord(
                 DiagnosticSource.LSPOSED,
@@ -435,8 +454,11 @@ class XposedBackend(context: Context) : CapabilityBackend, XposedBridgeContract,
                 title = userText("diagnostics.xposed.transport_title"),
                 message = userText(
                     "diagnostics.xposed.transport_message",
-                    userText(if (probeResult) "diagnostics.xposed.transport_pass"
-                        else "diagnostics.xposed.transport_fail"),
+                    userText(when {
+                        !bridgeStatus.available -> "diagnostics.xposed.transport_not_run"
+                        probeResult -> "diagnostics.xposed.transport_pass"
+                        else -> "diagnostics.xposed.transport_fail"
+                    }),
                     delivery.accepted,
                     delivery.forwarded,
                     delivery.rejected,

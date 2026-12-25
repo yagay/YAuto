@@ -4,4 +4,11 @@
     <string name="runtime_diagnostics_xposed_transport_pass">通过</string>
     <string name="runtime_diagnostics_xposed_transport_fail">失败</string>
     <string name="runtime_diagnostics_xposed_transport_message">system_server 认证往返：%1$s。接收器通过：%2$d；转发至运行时：%3$d；拒绝：%4$d；运行时处理失败：%5$d。最近接收：%6$s；最近转发：%7$s；最近拒绝原因：%8$s。连接成功和 Hook 已安装都不能证明触发器已经执行，仍需测试实际功能。</string>
+    <string name="runtime_diagnostics_xposed_no_reply">系统桥接没有回复 PING。请检查 LSPosed 系统作用域及模块日志。</string>
+    <string name="runtime_diagnostics_xposed_timeout">系统桥接 PING 超时。</string>
+    <string name="runtime_diagnostics_xposed_send_denied">Android 拒绝发送桥接探测。</string>
+    <string name="runtime_diagnostics_xposed_send_failed">未能发送桥接探测。</string>
+    <string name="runtime_diagnostics_xposed_protocol_mismatch">系统桥接回复的协议版本不兼容。更新 YAuto 后请重启手机。</string>
+    <string name="runtime_diagnostics_xposed_ping_rejected">系统桥接已回复，但未接受 PING。</string>
+    <string name="runtime_diagnostics_xposed_transport_not_run">未检测：PING 未通过</string>
 </resources>

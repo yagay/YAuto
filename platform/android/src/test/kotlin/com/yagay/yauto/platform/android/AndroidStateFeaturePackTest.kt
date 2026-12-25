@@ -78,6 +78,14 @@ class AndroidStateFeaturePackTest {
         assertNull(registry.stateEvaluator("android.state.screen"))
     }
 
+    @Test fun `installed state retains variable lookup and rejects invalid package names`() = runBlocking {
+        assertTrue(matches("app_installed", mapOf("package" to ConfigValue.StringValue("\${pkg}"))))
+        assertFalse(matches("app_installed", mapOf(
+            "package" to ConfigValue.StringValue("not a package"),
+            "value" to ConfigValue.BooleanValue(false),
+        )))
+    }
+
     @Test fun `new device states are live and configurable`() = runBlocking {
         assertTrue(matches("nfc_enabled"))
         reader.nfc = false
