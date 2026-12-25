@@ -36,6 +36,26 @@ class ShortXImporterTest {
         assertEquals("comment", actions[0].comment)
         assertEquals(ActionFailurePolicy.CONTINUE, actions[0].failurePolicy)
         assertEquals("compat.source.action", actions[1].feature.typeId)
+        assertEquals(ActionFailurePolicy.STOP, actions[1].failurePolicy)
+    }
+
+    @Test fun `unsupported actions preserve disabled state note and stop policy`() {
+        val type = "type.googleapis.com/tornaco.apps.shortx.core.proto.action.UnknownExtension"
+        val json = """{"id":"unknown","actions":[{"@type":"$type","isDisabled":true,"note":"keep","actionOnError":1}]}"""
+        val proto = rule("unknown", "Unknown", any("UnknownExtension",
+            message(varintField(97, 1), varintField(98, 1), field(99, "keep"))))
+        listOf(
+            ImportInput("unknown.json", "application/json", json.toByteArray()),
+            ImportInput("unknown.rule", null, proto),
+        ).forEach { input ->
+            val result = ShortXImporter().import(input)
+            assertTrue(result.success)
+            val action = result.bundle.automations.single().onEvent.single() as ActionNode.Action
+            assertEquals("compat.source.action", action.feature.typeId)
+            assertEquals(false, action.enabled)
+            assertEquals("keep", action.comment)
+            assertEquals(ActionFailurePolicy.STOP, action.failurePolicy)
+        }
     }
 
     @Test fun `maps ShowToast Any payload to native toast action`() {

@@ -108,6 +108,13 @@ class ShortXImporter : AutomationImporter {
                     ActionNode.Action(
                         NodeId(UUID.randomUUID().toString()),
                         preserve(v, CompatFeatureIds.SOURCE_ACTION, "rule[$index].action[$i]", suggested),
+                        enabled = runCatching { ShortXMappings.enabled(v) }.getOrDefault(true),
+                        comment = runCatching { ShortXMappings.note(v) }.getOrNull(),
+                        failurePolicy = if (runCatching { ShortXMappings.actionBreaksOnError(v) }.getOrDefault(false)) {
+                            ActionFailurePolicy.STOP
+                        } else {
+                            ActionFailurePolicy.CONTINUE
+                        },
                     )
                 }
             }

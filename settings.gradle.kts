@@ -27,6 +27,8 @@ include(
     ":core:runtime",
     ":core:storage",
     ":core:importer",
+    // Standalone importer tests; the Android app does not depend on this module.
+    ":importer:shortx",
     ":feature:standard",
     ":plugin:api",
     ":platform:android",
