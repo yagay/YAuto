@@ -1,25 +1,22 @@
 #!/usr/bin/env python3
-"""Ensure the experimental action only uses the existing, bounded accessibility path."""
+"""Guard the Circle to Search action's Root-only execution and UI bounds."""
 from pathlib import Path
 import unittest
 
-
-def source(name):
-    return next(Path("platform/accessibility/src/main").rglob(f"{name}.kt")).read_text()
-
-
 class CircleSearchContract(unittest.TestCase):
-    def test_action_is_registered_and_dispatched(self):
-        for name in ("AccessibilityFeaturePack", "AccessibilityBackend"):
-            self.assertIn("AccessibilityOperations.CIRCLE_TO_SEARCH", source(name))
+    def test_action_requires_root_without_fallback(self):
+        src = next(Path(".").rglob("AndroidCircleToSearchFeaturePack.kt"), None)
+        self.assertIsNotNone(src, "Root Circle to Search action is missing")
+        body = src.read_text()
+        for expected in ('preferredBackendId = "root"', 'allowFallback = false', 'isDeviceLocked', 'isInteractive',
+                         'isVisible(WindowInsets.Type.navigationBars())', 'input swipe'):
+            self.assertIn(expected, body)
+        for unwanted in ('CapabilityIds.ACCESSIBILITY', 'startActivity(', 'takeScreenshot('):
+            self.assertNotIn(unwanted, body)
 
-    def test_does_not_guess_a_screen_coordinate_or_launch_a_different_app(self):
-        action = source("CircleToSearch")
-        for guard in ("isDeviceLocked", "isInteractive", "TYPE_SYSTEM", "com.android.systemui", "navigationBar.contains"):
-            self.assertIn(guard, action)
-        for substitute in ("startActivity(", "takeScreenshot(", "Runtime.getRuntime(", "Intent("):
-            self.assertNotIn(substitute, action)
-
+    def test_accessibility_backend_no_longer_executes_circle_search(self):
+        body = next(Path("platform/accessibility").rglob("AccessibilityBackend.kt")).read_text()
+        self.assertNotIn("CIRCLE_TO_SEARCH", body)
 
 if __name__ == "__main__":
     unittest.main()

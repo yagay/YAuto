@@ -30,17 +30,6 @@ class AccessibilityBackend : CapabilityBackend {
                 ?: return@withContext CapabilityResult(false, message = userText("diagnostics.accessibility.not_connected"))
 
             when (request.operationId) {
-                AccessibilityOperations.CIRCLE_TO_SEARCH -> {
-                    val result = service.requestCircleToSearch()
-                    val dispatched = result == CircleSearchResult.GESTURE_DISPATCHED
-                    val message = when (result) {
-                        CircleSearchResult.SCREEN_UNAVAILABLE -> userText("accessibility.circle_search_screen_unavailable")
-                        CircleSearchResult.NAVIGATION_UNAVAILABLE -> userText("accessibility.circle_search_navigation_unavailable")
-                        CircleSearchResult.GESTURE_CANCELED -> userText("accessibility.circle_search_gesture_canceled")
-                        CircleSearchResult.GESTURE_DISPATCHED -> userText("accessibility.circle_search_gesture_dispatched")
-                    }
-                    return@withContext CapabilityResult(success = dispatched, value = ConfigValue.BooleanValue(dispatched), message = message)
-                }
                 AccessibilityOperations.FIND_TEXT -> {
                     val found = service.hasText(
                         request.payload.string("text"),

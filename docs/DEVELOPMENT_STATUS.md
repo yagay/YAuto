@@ -46,13 +46,12 @@ Gestures are independent for each key and input device. Android still handles th
 original key normally; only events Android exposes to the enabled Accessibility
 service can be used. System-reserved keys such as Power may not be delivered.
 
-### Google Circle to Search (experimental action)
+### Google Circle to Search (experimental Root action)
 
 Enable Circle to Search in Android and verify the stock navigation long-press opens it.
-In a YAuto rule add **Google Circle to Search (experimental)** under UI automation,
-and optionally pair it with an **Hardware key** long-press trigger. It only attempts
-the existing Accessibility gesture on recognized, visible System UI navigation
-controls while unlocked. It does not call a private Google API, launch ordinary
-search, handle screenshots, or weaken system protections. Recognizing the
-navigation control and seeing the Circle to Search overlay must be tested on the
-target phone and navigation mode. Gesture dispatch success alone is not that test.
+Use portrait gesture navigation with the bottom handle visible and the screen unlocked.
+In a YAuto rule add **Google Circle to Search (Root, experimental)** under UI automation.
+The action uses only YAuto's authorized Root backend; it does not fall back to Accessibility,
+Shizuku, Google search launching, or screenshot capture. It only sends a normal long press
+to the verified bottom navigation inset. Gesture dispatch is not proof the overlay opened.
+The existing **Hardware key** trigger still uses Accessibility for key detection.
