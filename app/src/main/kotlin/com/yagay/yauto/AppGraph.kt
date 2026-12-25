@@ -2,8 +2,6 @@ package com.yagay.yauto
 
 import android.content.Context
 import android.os.Build
-import com.yagay.common.sdk.device.YDeviceCompat
-import com.yagay.common.services.YAndroidPrivilegeAdapters
 import com.yagay.yauto.core.model.userText
 import com.yagay.yauto.core.capability.*
 import com.yagay.yauto.core.diagnostics.*
@@ -49,12 +47,11 @@ class AppGraph(context: Context) {
     val overlaySurfaces by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { OverlaySurfaceController(appContext) }
 
     val capabilities = CapabilityBroker(environmentProvider = {
-        val device = YDeviceCompat.inspect(appContext)
         RuntimeEnvironment(
-            sdkInt = device.api(),
-            manufacturer = device.manufacturer(),
+            sdkInt = Build.VERSION.SDK_INT,
+            manufacturer = Build.MANUFACTURER,
             brand = Build.BRAND,
-            model = device.model(),
+            model = Build.MODEL,
         )
     })
     val diagnostics = DiagnosticCoordinator(diagnosticRegistry)
@@ -86,24 +83,24 @@ class AppGraph(context: Context) {
             diagnosticRegistry.register(AccessibilityDiagnosticCollector())
         }
         // Read-only shared capability evidence; the original suspend backends own execution.
-        safelyUnit("diagnostic:ycommon") {
+        // YCommon's optional diagnostic must not load classes absent from the installed runtime.
+        // Platform evidence uses Android APIs and keeps AppGraph independent of RecordTag.
+        safelyUnit("diagnostic:platform") {
             diagnosticRegistry.register(object : DiagnosticCollector {
                 override val id = "ycommon.platform"
                 override suspend fun status() = CollectorStatus(id, true)
-                override suspend fun collect(context: DiagnosticContext): List<DiagnosticRecord> {
-                    val device = YDeviceCompat.inspect(appContext)
-                    val enabled = YAndroidPrivilegeAdapters.ownAccessibilityEnabled(appContext)
-                    return listOf(DiagnosticRecord(
-                        source = DiagnosticSource.ANDROID,
-                        timestampEpochMs = System.currentTimeMillis(),
-                        title = userText("diagnostics.accessibility.title"),
-                        message = userText(if(enabled) "diagnostics.enabled" else "diagnostics.disabled"),
-                        context = context,
-                        attributes = mapOf("accessibilityEnabled" to enabled.toString(),
-                            "family" to device.family().name, "api" to device.api().toString(),
-                            "shizukuPermission" to shizuku.hasPermission().toString())
-                    ))
-                }
+                override suspend fun collect(context: DiagnosticContext) = listOf(DiagnosticRecord(
+                    source = DiagnosticSource.ANDROID,
+                    timestampEpochMs = System.currentTimeMillis(),
+                    title = userText("diagnostics.accessibility.title"),
+                    message = "Android platform SDK " + Build.VERSION.SDK_INT,
+                    context = context,
+                    attributes = mapOf(
+                        "api" to Build.VERSION.SDK_INT.toString(),
+                        "manufacturer" to Build.MANUFACTURER,
+                        "shizukuPermission" to shizuku.hasPermission().toString(),
+                    ),
+                ))
             })
         }
         safelyUnit("diagnostic:root") { diagnosticRegistry.register(RootDiagnosticCollector(rootShell)) }
