@@ -16,6 +16,7 @@ class SystemFeaturePack : FeaturePack {
             SystemOperations.SLEEP to "Turn screen off",
             SystemOperations.EXPAND_NOTIFICATIONS to "Expand notifications",
             SystemOperations.COLLAPSE_PANELS to "Collapse system panels",
+            SystemOperations.GOOGLE_CIRCLE_SEARCH to "Google Circle to Search",
         ).forEach { (operation, title) ->
             add(
                 actionFeature(
@@ -25,13 +26,13 @@ class SystemFeaturePack : FeaturePack {
                         title = title,
                         description = "Use an authorized system backend",
                         category = FeatureCategory.SYSTEM,
-                        capabilities = setOf(CapabilityIds.SYSTEM_UI),
+                        capabilities = setOf(if (operation == SystemOperations.GOOGLE_CIRCLE_SEARCH) CapabilityIds.LSPOSED else CapabilityIds.SYSTEM_UI),
                     )
                 ) { feature, context ->
                     val result = context.executeCapability(
                         feature.typeId,
                         CapabilityRequest(
-                            capability = CapabilityIds.SYSTEM_UI,
+                            capability = if (operation == SystemOperations.GOOGLE_CIRCLE_SEARCH) CapabilityIds.LSPOSED else CapabilityIds.SYSTEM_UI,
                             operationId = operation,
                             preferredBackendId = feature.preferredBackendId(),
                         ),
