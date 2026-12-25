@@ -76,6 +76,26 @@ class ExecutionSafetyTest {
         }
     }
 
+    @Test fun `no node timeout waits for the condition past the configured node deadline`() = runBlocking {
+        var evaluations = 0
+        registry.registerCondition(
+            FeatureDescriptor(FeatureId("eventually"), FeatureKind.CONDITION, "eventually", "", FeatureCategory.CORE)
+        ) { _, _ -> ++evaluations >= 2 }
+        val wait = ActionNode.WaitUntil(NodeId("wait"), PredicateNode.Condition(FeatureRef("eventually")),
+            timeoutMs = 1L, pollIntervalMs = 100L, unlimited = true)
+        val result = engine().execute(rule(listOf(wait), timeout = 2_000L), AutomationPhase.EVENT)
+        assertTrue(result.success)
+        assertEquals(2, evaluations)
+    }
+
+    @Test fun `no node timeout remains bounded by overall automation timeout`() = runBlocking {
+        val wait = ActionNode.WaitUntil(NodeId("wait"), PredicateNode.Literal(false),
+            pollIntervalMs = 100L, unlimited = true)
+        val result = engine().execute(rule(listOf(wait), timeout = 150L), AutomationPhase.EVENT)
+        assertFalse(result.success)
+        assertEquals("engine.execution_timeout", result.error)
+    }
+
     @Test fun `for each reads the named runtime list in order`() = runBlocking {
         val seen = mutableListOf<ConfigValue>()
         registry.registerAction(FeatureDescriptor(FeatureId("collect"), FeatureKind.ACTION, "collect", "", FeatureCategory.CORE)) { _, ctx ->
