@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="feature_accessibility_circle_to_search_title">Google Circle to Search (Root, experimental)</string>
-    <string name="feature_accessibility_circle_to_search_description">Uses Root to long-press the bottom gesture handle. First turn on Circle to Search and use portrait gesture navigation with the handle visible.</string>
-    <string name="runtime_accessibility_circle_search_screen_unavailable">Circle to Search needs the screen on and unlocked</string>
-    <string name="runtime_accessibility_circle_search_navigation_unavailable">Could not identify a visible system navigation control; no touch was sent</string>
-    <string name="runtime_accessibility_circle_search_gesture_dispatched">Navigation long-press sent; whether Circle to Search opened is not confirmed</string>
-</resources>

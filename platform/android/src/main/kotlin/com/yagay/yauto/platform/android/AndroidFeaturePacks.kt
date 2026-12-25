@@ -13,7 +13,6 @@ object AndroidFeaturePacks {
         AndroidCommunicationFeaturePack(context),
         AndroidCommunicationEventFeaturePack(context),
         AndroidControlFeaturePack(context),
-        AndroidCircleToSearchFeaturePack(context),
         AndroidPackageQueryFeaturePack(context),
         AndroidAppManagementFeaturePack(context),
         AndroidAdvancedSystemFeaturePack(context),

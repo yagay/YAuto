@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="feature_accessibility_circle_to_search_title">Google 圈选即搜（Root，实验）</string>
-    <string name="feature_accessibility_circle_to_search_description">通过 Root 长按底部手势条。请先开启系统的圈选即搜，使用竖屏手势导航并保持手势条可见。</string>
-    <string name="runtime_accessibility_circle_search_screen_unavailable">请亮屏并解锁后再触发圈选即搜</string>
-    <string name="runtime_accessibility_circle_search_navigation_unavailable">未识别到可见的系统导航控件，没有发送触摸</string>
-    <string name="runtime_accessibility_circle_search_gesture_dispatched">已发送导航长按，无法确认圈选即搜是否打开</string>
-</resources>
