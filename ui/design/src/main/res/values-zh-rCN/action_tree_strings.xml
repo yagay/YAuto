@@ -34,6 +34,7 @@
     <string name="tree_wait_timeout_ms">超时时间（毫秒）</string>
     <string name="tree_wait_poll_interval_ms">轮询间隔（毫秒）</string>
     <string name="tree_foreach_variable">当前项变量名</string>
+    <string name="tree_foreach_list_source">列表变量（留空则使用固定列表）</string>
     <string name="tree_parallel_branch_format">并行分支 %1$d</string>
     <string name="tree_delete_parallel_branch">删除分支</string>
     <string name="tree_add_parallel_branch">添加并行分支</string>

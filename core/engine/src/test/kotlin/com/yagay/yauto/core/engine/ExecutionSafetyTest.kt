@@ -76,6 +76,43 @@ class ExecutionSafetyTest {
         }
     }
 
+    @Test fun `for each reads the named runtime list in order`() = runBlocking {
+        val seen = mutableListOf<ConfigValue>()
+        registry.registerAction(FeatureDescriptor(FeatureId("collect"), FeatureKind.ACTION, "collect", "", FeatureCategory.CORE)) { _, ctx ->
+            seen += requireNotNull(ctx.variables.get("item"))
+            ActionExecutionResult(true)
+        }
+        val node = ActionNode.ForEach(
+            NodeId("each"), listOf(ConfigValue.StringValue("static")), "item",
+            listOf(ActionNode.Action(NodeId("collect"), FeatureRef("collect"))),
+            sourceVariable = " items ",
+        )
+        val items = listOf(ConfigValue.StringValue("first"), ConfigValue.NumberValue(2.0))
+        val result = engine().execute(rule(listOf(node)), AutomationPhase.EVENT,
+            mapOf("items" to ConfigValue.ListValue(items)))
+        assertTrue(result.success)
+        assertEquals(items, seen)
+    }
+
+    @Test fun `for each does not fall back to literal items or exceed loop limits`() = runBlocking {
+        val node = ActionNode.ForEach(
+            NodeId("each"), listOf(ConfigValue.NullValue), "item", emptyList(),
+            sourceVariable = "items",
+        )
+        val automation = rule(listOf(node)).copy(executionPolicy = ExecutionPolicy(maxLoopIterations = 2))
+        for (variables in listOf(emptyMap(), mapOf("items" to ConfigValue.StringValue("not a list")))) {
+            val result = engine().execute(automation, AutomationPhase.EVENT, variables)
+            assertFalse(result.success)
+            assertEquals("feature.variable_not_list", result.error)
+            assertFalse(result.variables.containsKey("item"))
+        }
+        val result = engine().execute(automation, AutomationPhase.EVENT,
+            mapOf("items" to ConfigValue.ListValue(List(3) { ConfigValue.NullValue })))
+        assertFalse(result.success)
+        assertEquals("engine.foreach_limit", result.error)
+        assertFalse(result.variables.containsKey("item"))
+    }
+
     @Test fun `finally executes when the error handler also throws`() = runBlocking {
         registry.registerAction(FeatureDescriptor(FeatureId("throw"), FeatureKind.ACTION, "throw", "", FeatureCategory.CORE)) { _, _ -> error("handler failure") }
         registry.registerAction(FeatureDescriptor(FeatureId("cleanup"), FeatureKind.ACTION, "cleanup", "", FeatureCategory.CORE)) { _, ctx ->
