@@ -80,10 +80,26 @@ class XposedEventDeliveryContractTest(unittest.TestCase):
         self.assertIn('if (result?.getBoolean("success") != true && newlyRegistered)', backend)
         self.assertIn("if (!sessionId.matches", backend)
 
+    def test_bridge_diagnostics_do_not_infer_scope_from_ping(self):
+        backend = (XPOSED / "XposedBackend.kt").read_text(encoding="utf-8")
+        self.assertNotIn('userText("diagnostics.xposed.scope_required")', backend)
+        self.assertIn('probeSystemBridge(force = true)', backend)
+        self.assertIn('"diagnostics.xposed.transport_not_run"', backend)
+
+    def test_only_state_pack_owns_app_installed_state(self):
+        package_query = source("platform/android/src/main/kotlin/com/yagay/yauto/platform/android/AndroidPackageQueryFeaturePack.kt")
+        states = source("platform/android/src/main/kotlin/com/yagay/yauto/platform/android/AndroidStateFeaturePack.kt")
+        self.assertIn('state(registry, "app_installed"', states)
+        self.assertIn('"android.condition.app_installed"', package_query)
+        self.assertIn('"android.app.installed.list"', package_query)
+        self.assertNotIn('"android.state.app_installed"', package_query)
+
     def test_ordered_system_ipc_denials_do_not_crash_settings(self):
         backend = (XPOSED / "XposedBackend.kt").read_text(encoding="utf-8")
         self.assertIn("Ordered bridge request failed:", backend)
-        self.assertIn("if (continuation.isActive) continuation.resume(null)", backend)
+        self.assertIn("if (continuation.isActive) continuation.resume(OrderedBridgeReply(", backend)
+        self.assertIn("data = null,", backend)
+        self.assertIn("OrderedBridgeReply(null, XposedBridgeProbe.TIMEOUT)", backend)
 
     def test_permission_status_must_not_claim_event_delivery(self):
         s = source("platform/xposed/src/main/kotlin/com/yagay/yauto/platform/xposed/XposedBackend.kt")

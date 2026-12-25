@@ -15,6 +15,11 @@ android {
     }
     buildFeatures { compose = true }
     buildTypes {
+        getByName("debug") {
+            if (providers.gradleProperty("yautoArm64Debug").orNull == "true") {
+                ndk.abiFilters += "arm64-v8a"
+            }
+        }
         create("profile") {
             initWith(getByName("release"))
             isDebuggable = false

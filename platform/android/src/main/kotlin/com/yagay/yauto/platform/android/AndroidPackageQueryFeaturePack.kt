@@ -44,10 +44,10 @@ class AndroidPackageQueryFeaturePack(context: Context) : FeaturePack {
             }.getOrElse { ActionExecutionResult(false, message = userText("feature.operation_failed", it.message ?: it.javaClass.simpleName)) }
         }
 
-        for (kind in listOf(FeatureKind.STATE, FeatureKind.CONDITION)) {
-            val typeId = if (kind == FeatureKind.STATE) "android.state.app_installed" else "android.condition.app_installed"
-            val descriptor = FeatureDescriptor(
-                FeatureId(typeId), kind,
+        // AndroidStateFeaturePack owns the app-installed state; this pack owns the condition.
+        registry.registerCondition(
+            FeatureDescriptor(
+                FeatureId("android.condition.app_installed"), FeatureKind.CONDITION,
                 "Application installed", "Check whether a package exists for the current Android user",
                 FeatureCategory.APP,
                 fields = listOf(
@@ -55,13 +55,11 @@ class AndroidPackageQueryFeaturePack(context: Context) : FeaturePack {
                     FieldSchema.Toggle("value", "Installed"),
                 ),
                 keywords = setOf("installed", "package", "application", "exists"), ownerPackId = id,
-            )
-            val evaluator = ConditionEvaluator { feature, ctx ->
-                val pkg = feature.config.string("package").resolveVariables(ctx.variables).trim()
-                if (!isValidPackageName(pkg)) return@ConditionEvaluator false
+            ),
+        ) { feature, ctx ->
+            val pkg = feature.config.string("package").resolveVariables(ctx.variables).trim()
+            isValidPackageName(pkg) &&
                 isPackageInstalled(packageManager, pkg) == feature.config.boolean("value", true)
-            }
-            if (kind == FeatureKind.STATE) registry.registerState(descriptor, evaluator) else registry.registerCondition(descriptor, evaluator)
         }
     }
 }

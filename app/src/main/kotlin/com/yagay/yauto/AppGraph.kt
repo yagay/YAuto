@@ -169,18 +169,27 @@ class AppGraph(context: Context) {
             diagnosticRegistry.register(object : DiagnosticCollector {
                 override val id = "ycommon.platform"
                 override suspend fun status() = CollectorStatus(id, true)
-                override suspend fun collect(context: DiagnosticContext) = listOf(DiagnosticRecord(
-                    source = DiagnosticSource.ANDROID,
-                    timestampEpochMs = System.currentTimeMillis(),
-                    title = userText("diagnostics.accessibility.title"),
-                    message = userText("diagnostics.enabled"),
-                    context = context,
-                    attributes = mapOf(
-                        "api" to Build.VERSION.SDK_INT.toString(),
-                        "manufacturer" to Build.MANUFACTURER,
-                        "shizukuPermission" to shizuku.hasPermission().toString(),
-                    ),
-                ))
+                override suspend fun collect(context: DiagnosticContext): List<DiagnosticRecord> {
+                    val scope = lsposedScopes.state.value
+                    return listOf(DiagnosticRecord(
+                        source = DiagnosticSource.ANDROID,
+                        timestampEpochMs = System.currentTimeMillis(),
+                        title = userText("diagnostics.accessibility.title"),
+                        message = userText("diagnostics.enabled"),
+                        context = context,
+                        attributes = mapOf(
+                            "api" to Build.VERSION.SDK_INT.toString(),
+                            "manufacturer" to Build.MANUFACTURER,
+                            "shizukuPermission" to shizuku.hasPermission().toString(),
+                            "lsposedManagerConnected" to scope.connected.toString(),
+                            "lsposedSystemScope" to when {
+                                !scope.connected -> "unknown"
+                                LsposedScopeManager.SYSTEM_SCOPE in scope.currentScope -> "granted"
+                                else -> "not_listed"
+                            },
+                        ),
+                    ))
+                }
             })
         }
         safelyUnit("diagnostic:root") { diagnosticRegistry.register(RootDiagnosticCollector(rootShell)) }
