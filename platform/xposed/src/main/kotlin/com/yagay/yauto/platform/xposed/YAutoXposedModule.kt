@@ -48,8 +48,8 @@ class YAutoXposedModule : XposedModule() {
         val args = Bundle().apply {
             putLong("invocation_time_ms", SystemClock.elapsedRealtime())
             putInt("omni.entry_point", 1)
-            putBoolean("yauto_trigger", true)
-            putString("yauto_session_token", UUID.randomUUID().toString())
+            putBoolean("floatlens_trigger", true)
+            putString("floatlens_session_token", UUID.randomUUID().toString())
         }
         val methods = service.javaClass.methods.filter {
             it.name == "showSessionFromSession" && it.parameterTypes.size in 3..4
@@ -57,9 +57,9 @@ class YAutoXposedModule : XposedModule() {
         val method = methods.firstOrNull { it.parameterTypes.size == 4 }
             ?: methods.firstOrNull() ?: error("Circle to Search session API unavailable")
         val result = if (method.parameterTypes.size == 4)
-            method.invoke(service, null, args, 7, "yauto")
+            method.invoke(service, null, args, 7, "floatlens")
         else method.invoke(service, null, args, 7)
-        if (result != true) error("Google Circle to Search session rejected")
+        if (result != true) error("Google Circle to Search session rejected: result=$result")
     }
 
     private fun register(context: Context) {
@@ -72,7 +72,11 @@ class YAutoXposedModule : XposedModule() {
                     require(intent.getIntExtra("version", -1) == SystemBridgeProtocol.VERSION) { "Protocol mismatch" }
                     when (intent.getStringExtra("operation")) {
                         SystemBridgeProtocol.PING -> Unit
-                        SystemBridgeProtocol.GOOGLE_CIRCLE_SEARCH -> startGoogleCircleSearch()
+                        SystemBridgeProtocol.GOOGLE_CIRCLE_SEARCH -> {
+                            log(Log.INFO, "YAuto", "Google CTS request received")
+                            startGoogleCircleSearch()
+                            log(Log.INFO, "YAuto", "Google CTS session accepted")
+                        }
                         SystemOperations.SLEEP -> {
                             val power = context.getSystemService(PowerManager::class.java)
                             power.javaClass.getMethod("goToSleep", Long::class.javaPrimitiveType).invoke(power, SystemClock.uptimeMillis())
@@ -87,7 +91,7 @@ class YAutoXposedModule : XposedModule() {
                     response.putBoolean("success", true)
                 } catch (error: Exception) {
                     response.putBoolean("success", false); response.putString("error", error.cause?.message ?: error.message)
-                    log(Log.ERROR, "YAuto", "System operation failed", error)
+                    log(Log.ERROR, "YAuto", "System operation failed: " + intent.getStringExtra("operation"), error)
                 }
                 setResultExtras(response)
             }
