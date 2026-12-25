@@ -8,4 +8,9 @@
     <string name="feature_android_event_hardware_key_field_action_option_down">按下</string>
     <string name="feature_android_event_hardware_key_field_action_option_up">抬起</string>
     <string name="feature_android_event_hardware_key_field_initialonly">忽略长按产生的重复按下事件</string>
+    <string name="editor_key_power">电源键</string>
+    <string name="editor_key_unknown">未知按键</string>
+    <string name="editor_key_name_code">%1$s（%2$d）</string>
+    <string name="editor_key_any">留空表示任意按键</string>
+    <string name="editor_key_choose">选择常用按键</string>
 </resources>

@@ -321,6 +321,10 @@ private fun FieldEditor(
         }
         is FieldSchema.AppPicker -> InstalledAppField(descriptorId, field, value, enabled, onValue)
         else -> {
+            if (field is FieldSchema.Number && isAndroidKeyCodeField(descriptorId, field.key)) {
+                AndroidKeyCodeField(descriptorId, label, value, enabled, onValue)
+                return
+            }
             val numeric = field is FieldSchema.Number || field is FieldSchema.Duration
             OutlinedTextField(
                 value = value,
@@ -343,6 +347,51 @@ private fun FieldEditor(
                     else -> null
                 },
             )
+        }
+    }
+}
+
+@Composable
+private fun AndroidKeyCodeField(
+    descriptorId: String,
+    label: String,
+    value: String,
+    enabled: Boolean,
+    onValue: (String) -> Unit,
+) {
+    var showChoices by remember { mutableStateOf(false) }
+    val code = parseLocalizedDouble(value, currentEditorLocale())?.toInt()
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        OutlinedTextField(
+            value = value,
+            onValueChange = onValue,
+            enabled = enabled,
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text(label) },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            supportingText = {
+                if (code != null) {
+                    Text(androidKeyLabel(code))
+                } else if (value.isBlank() && descriptorId == "android.event.hardware_key") {
+                    Text(stringResource(TextR.string.editor_key_any))
+                }
+            },
+        )
+        Box {
+            OutlinedButton(enabled = enabled, onClick = { showChoices = true }) {
+                Text(stringResource(TextR.string.editor_key_choose))
+            }
+            DropdownMenu(expanded = enabled && showChoices, onDismissRequest = { showChoices = false }) {
+                commonAndroidKeys.forEach { (code, _) ->
+                    DropdownMenuItem(
+                        text = { Text(androidKeyLabel(code)) },
+                        onClick = {
+                            onValue(code.toString())
+                            showChoices = false
+                        },
+                    )
+                }
+            }
         }
     }
 }
