@@ -153,6 +153,9 @@ class FeatureRegistry {
 
     fun registerAction(descriptor: FeatureDescriptor, executor: ActionExecutor) {
         require(descriptor.kind == FeatureKind.ACTION)
+        // Keep the first registered implementation when independent packs overlap.
+        // Later packs still register their other unique features.
+        if (descriptors.containsKey(descriptor.id.value)) return
         registerDescriptor(descriptor)
         actions[descriptor.id.value] = ActionExecutor { feature, context ->
             val prepared = prepareFeature(feature, FeatureKind.ACTION)
@@ -162,6 +165,9 @@ class FeatureRegistry {
 
     fun registerCondition(descriptor: FeatureDescriptor, evaluator: ConditionEvaluator) {
         require(descriptor.kind == FeatureKind.CONDITION)
+        // Keep the first registered implementation when independent packs overlap.
+        // Later packs still register their other unique features.
+        if (descriptors.containsKey(descriptor.id.value)) return
         registerDescriptor(descriptor)
         conditions[descriptor.id.value] = ConditionEvaluator { feature, context ->
             val prepared = prepareFeature(feature, FeatureKind.CONDITION)
@@ -171,6 +177,9 @@ class FeatureRegistry {
 
     fun registerEvent(descriptor: FeatureDescriptor, matcher: EventMatcher) {
         require(descriptor.kind == FeatureKind.EVENT)
+        // Keep the first registered implementation when independent packs overlap.
+        // Later packs still register their other unique features.
+        if (descriptors.containsKey(descriptor.id.value)) return
         registerDescriptor(descriptor)
         events[descriptor.id.value] = EventMatcher { feature, context ->
             val prepared = prepareFeature(feature, FeatureKind.EVENT)
@@ -180,6 +189,9 @@ class FeatureRegistry {
 
     fun registerState(descriptor: FeatureDescriptor, evaluator: ConditionEvaluator) {
         require(descriptor.kind == FeatureKind.STATE)
+        // Keep the first registered implementation when independent packs overlap.
+        // Later packs still register their other unique features.
+        if (descriptors.containsKey(descriptor.id.value)) return
         registerDescriptor(descriptor)
         states[descriptor.id.value] = ConditionEvaluator { feature, context ->
             val prepared = prepareFeature(feature, FeatureKind.STATE)
