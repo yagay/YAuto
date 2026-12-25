@@ -1,11 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="feature_android_event_hardware_key_title">Hardware key</string>
-    <string name="feature_android_event_hardware_key_description">Run when Accessibility reports a hardware key down or up event</string>
+    <string name="feature_android_event_hardware_key_description">Runs when Android delivers a hardware key event to Accessibility. Single and double presses wait 300 ms for another press. The original key action is not blocked.</string>
     <string name="feature_android_event_hardware_key_field_keycode">Android key code</string>
     <string name="feature_android_event_hardware_key_field_action">Key action</string>
     <string name="feature_android_event_hardware_key_field_action_option_any">Any</string>
     <string name="feature_android_event_hardware_key_field_action_option_down">Key down</string>
     <string name="feature_android_event_hardware_key_field_action_option_up">Key up</string>
     <string name="feature_android_event_hardware_key_field_initialonly">Ignore repeated key-down events</string>
+    <string name="editor_key_power">Power button</string>
+    <string name="editor_key_unknown">Unknown key</string>
+    <string name="editor_key_name_code">%1$s (%2$d)</string>
+    <string name="editor_key_any">Any key if left blank</string>
+    <string name="editor_key_choose">Choose a common key</string>
+    <string name="feature_android_event_hardware_key_field_action_option_single_press">Single press</string>
+    <string name="feature_android_event_hardware_key_field_action_option_double_press">Double press</string>
+    <string name="feature_android_event_hardware_key_field_action_option_triple_press">Triple press</string>
+    <string name="feature_android_event_hardware_key_field_action_option_long_press">Long press (500 ms)</string>
 </resources>

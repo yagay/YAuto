@@ -548,13 +548,7 @@ private fun featureSummary(feature: FeatureRef, descriptors: List<FeatureDescrip
             } else {
                 entry.key
             }
-            val value = if (
-                descriptor != null && field is FieldSchema.Choice && entry.value is ConfigValue.StringValue
-            ) {
-                localizedChoiceOptionShared(descriptor.id.value, field.key, entry.value.value)
-            } else {
-                localizedConfigValue(entry.value)
-            }
+            val value = localizedEditorFieldValue(descriptor?.id?.value, field, entry.value)
             stringResource(TextR.string.flow_config_entry_format, label, value)
         }
     return localizedList(items)

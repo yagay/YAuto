@@ -7,6 +7,7 @@ android {
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 }
 dependencies {
+    implementation(libs.androidx.activity.compose)
     implementation(project(":core:diagnostics"))
     implementation(project(":ui:design"))
     implementation(libs.compose.ui); implementation(libs.compose.foundation); implementation(libs.material3)

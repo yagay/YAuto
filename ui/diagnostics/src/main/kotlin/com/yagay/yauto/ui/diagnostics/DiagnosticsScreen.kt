@@ -1,5 +1,6 @@
 package com.yagay.yauto.ui.diagnostics
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -36,6 +37,14 @@ fun DiagnosticsScreen(
 ) {
     var page by remember { mutableStateOf<DiagnosticPage>(DiagnosticPage.Overview) }
     val records = snapshot?.records.orEmpty()
+    fun goBack() {
+        when (val current = page) {
+            DiagnosticPage.Overview -> onBack()
+            is DiagnosticPage.Source -> page = DiagnosticPage.Overview
+            is DiagnosticPage.Record -> page = DiagnosticPage.Source(current.source)
+        }
+    }
+    BackHandler(enabled = page != DiagnosticPage.Overview, onBack = ::goBack)
 
     Scaffold(
         topBar = {
@@ -50,16 +59,7 @@ fun DiagnosticsScreen(
                     )
                 },
                 navigationIcon = {
-                    TextButton(onClick = {
-                        page = when (val current = page) {
-                            DiagnosticPage.Overview -> {
-                                onBack()
-                                DiagnosticPage.Overview
-                            }
-                            is DiagnosticPage.Source -> DiagnosticPage.Overview
-                            is DiagnosticPage.Record -> DiagnosticPage.Source(current.source)
-                        }
-                    }) { androidx.compose.material3.Icon(painter = androidx.compose.ui.res.painterResource(com.yagay.yauto.ui.design.R.drawable.ic_back), contentDescription = androidx.compose.ui.res.stringResource(com.yagay.yauto.ui.design.R.string.icon_back)) }
+                    TextButton(onClick = ::goBack) { androidx.compose.material3.Icon(painter = androidx.compose.ui.res.painterResource(com.yagay.yauto.ui.design.R.drawable.ic_back), contentDescription = androidx.compose.ui.res.stringResource(com.yagay.yauto.ui.design.R.string.icon_back)) }
                 },
                 actions = {
                     if (page == DiagnosticPage.Overview) {

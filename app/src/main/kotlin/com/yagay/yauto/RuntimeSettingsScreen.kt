@@ -1,5 +1,6 @@
 package com.yagay.yauto
 
+import androidx.activity.compose.BackHandler
 import android.Manifest
 import android.app.NotificationManager
 import android.content.ComponentName
@@ -42,6 +43,10 @@ fun RuntimeSettingsScreen(graph: AppGraph, onBack: () -> Unit) {
     var refresh by remember { mutableIntStateOf(0) }
     var backendMessage by remember(notChecked) { mutableStateOf(notChecked) }
     var page by remember { mutableStateOf(RuntimeSettingsPage.OVERVIEW) }
+    fun goBack() {
+        if (page == RuntimeSettingsPage.OVERVIEW) onBack() else page = RuntimeSettingsPage.OVERVIEW
+    }
+    BackHandler(enabled = page != RuntimeSettingsPage.OVERVIEW, onBack = ::goBack)
     val scope = rememberCoroutineScope()
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { refresh++ }
 
@@ -100,9 +105,7 @@ fun RuntimeSettingsScreen(graph: AppGraph, onBack: () -> Unit) {
                     )
                 },
                 navigationIcon = {
-                    TextButton(onClick = {
-                        if (page == RuntimeSettingsPage.OVERVIEW) onBack() else page = RuntimeSettingsPage.OVERVIEW
-                    }) { androidx.compose.material3.Icon(painter = androidx.compose.ui.res.painterResource(com.yagay.yauto.ui.design.R.drawable.ic_back), contentDescription = androidx.compose.ui.res.stringResource(com.yagay.yauto.ui.design.R.string.icon_back)) }
+                    TextButton(onClick = ::goBack) { androidx.compose.material3.Icon(painter = androidx.compose.ui.res.painterResource(com.yagay.yauto.ui.design.R.drawable.ic_back), contentDescription = androidx.compose.ui.res.stringResource(com.yagay.yauto.ui.design.R.string.icon_back)) }
                 },
             )
         },

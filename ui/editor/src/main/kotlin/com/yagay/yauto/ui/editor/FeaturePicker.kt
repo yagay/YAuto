@@ -67,9 +67,20 @@ fun MacroFeaturePickerDialog(
         prefs.edit().putString(recentKey(kind), recent.joinToString("\n")).apply()
     }
 
+    fun goBack() {
+        when (val current = page) {
+            PickerPage.Categories -> onDismiss()
+            is PickerPage.Features -> page = PickerPage.Categories
+            is PickerPage.Configure -> page = current.fromCategory ?: PickerPage.Categories
+        }
+    }
+
     Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        onDismissRequest = ::goBack,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnClickOutside = page == PickerPage.Categories,
+        ),
     ) {
         Scaffold(
             topBar = {
@@ -89,16 +100,7 @@ fun MacroFeaturePickerDialog(
                     },
                     navigationIcon = {
                         TextButton(
-                            onClick = {
-                                page = when (val current = page) {
-                                    PickerPage.Categories -> {
-                                        onDismiss()
-                                        PickerPage.Categories
-                                    }
-                                    is PickerPage.Features -> PickerPage.Categories
-                                    is PickerPage.Configure -> current.fromCategory ?: PickerPage.Categories
-                                }
-                            }
+                            onClick = ::goBack,
                         ) {
                             if (page == PickerPage.Categories) {
                                 Text(stringResource(TextR.string.common_close), color = Color.White)

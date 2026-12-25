@@ -1,5 +1,6 @@
 package com.yagay.yauto.ui.editor
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -25,6 +26,10 @@ fun GlobalVariablesScreen(
     var values by remember { mutableStateOf(initial) }
     var query by remember { mutableStateOf("") }
     var draft by remember { mutableStateOf<VariableDraft?>(null) }
+    fun goBack() {
+        if (draft != null) draft = null else onBack()
+    }
+    BackHandler(enabled = draft != null, onBack = ::goBack)
     val locale = currentEditorLocale()
     val nameComparator = remember(locale) { localizedStringComparator(locale) }
 
@@ -41,7 +46,7 @@ fun GlobalVariablesScreen(
                     )
                 },
                 navigationIcon = {
-                    TextButton(onClick = { if (draft != null) draft = null else onBack() }) { androidx.compose.material3.Icon(painter = androidx.compose.ui.res.painterResource(com.yagay.yauto.ui.design.R.drawable.ic_back), contentDescription = androidx.compose.ui.res.stringResource(com.yagay.yauto.ui.design.R.string.icon_back)) }
+                    TextButton(onClick = ::goBack) { androidx.compose.material3.Icon(painter = androidx.compose.ui.res.painterResource(com.yagay.yauto.ui.design.R.drawable.ic_back), contentDescription = androidx.compose.ui.res.stringResource(com.yagay.yauto.ui.design.R.string.icon_back)) }
                 },
                 actions = {
                     if (draft == null) {

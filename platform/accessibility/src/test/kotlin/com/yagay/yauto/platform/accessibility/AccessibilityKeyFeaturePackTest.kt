@@ -23,4 +23,19 @@ class AccessibilityKeyFeaturePackTest {
             "initialOnly" to ConfigValue.BooleanValue(true),
         ), payload + ("repeatCount" to ConfigValue.NumberValue(2.0))))
     }
+
+    @Test fun `classified gestures do not retrigger legacy rules`() {
+        val key = ConfigValue.NumberValue(24.0)
+        val gesture = mapOf(
+            "keyCode" to key,
+            "gesture" to ConfigValue.StringValue("double_press"),
+        )
+        val raw = mapOf("keyCode" to key, "action" to ConfigValue.StringValue("up"))
+        assertFalse(matchesHardwareKey(emptyMap(), gesture))
+        assertTrue(matchesHardwareKey(emptyMap(), raw))
+        val double = mapOf("action" to ConfigValue.StringValue("double_press"), "keyCode" to key)
+        assertTrue(matchesHardwareKey(double, gesture))
+        assertFalse(matchesHardwareKey(double, raw))
+        assertFalse(matchesHardwareKey(double, gesture + ("keyCode" to ConfigValue.NumberValue(25.0))))
+    }
 }

@@ -15,6 +15,7 @@ android {
 }
 
 dependencies {
+    implementation(libs.androidx.activity.compose)
     implementation(project(":core:model"))
     implementation(project(":ui:design"))
     implementation(libs.androidx.core.ktx)

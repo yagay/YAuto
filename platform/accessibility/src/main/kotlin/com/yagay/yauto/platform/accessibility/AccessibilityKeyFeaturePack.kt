@@ -20,7 +20,7 @@ class AccessibilityKeyFeaturePack : FeaturePack {
                 capabilities = setOf(CapabilityIds.ACCESSIBILITY),
                 fields = listOf(
                     FieldSchema.Number("keyCode", "Android key code", min = 0.0, max = 1000.0),
-                    FieldSchema.Choice("action", "Key action", options = listOf("any", "down", "up")),
+                    FieldSchema.Choice("action", "Key action", options = listOf("any", "down", "up", "single_press", "double_press", "triple_press", "long_press")),
                     FieldSchema.Toggle("initialOnly", "Ignore repeated key-down events"),
                 ),
                 keywords = setOf("hardware key", "button", "volume key", "media key", "keycode", "accessibility"),
@@ -37,6 +37,8 @@ internal fun matchesHardwareKey(config: ConfigMap, payload: ConfigMap): Boolean 
     val actualKeyCode = payload["keyCode"].numberOrNull()?.toInt() ?: return false
     if (expectedKeyCode != null && expectedKeyCode != actualKeyCode) return false
     val expectedAction = config.string("action", "any")
+    val gesture = payload.string("gesture")
+    if (gesture.isNotEmpty()) return expectedAction == gesture
     if (expectedAction != "any" && payload.string("action") != expectedAction) return false
     if (config.boolean("initialOnly") && (payload["repeatCount"].numberOrNull()?.toInt() ?: 0) > 0) return false
     return true
