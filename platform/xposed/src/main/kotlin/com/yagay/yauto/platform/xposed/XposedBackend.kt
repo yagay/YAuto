@@ -181,6 +181,7 @@ class XposedBackend(context: Context) : CapabilityBackend, XposedBridgeContract,
                 ) == true) ||
             (request.capability == CapabilityIds.LSPOSED &&
                 request.operationId in setOf(
+                    SystemBridgeProtocol.GOOGLE_CIRCLE_SEARCH,
                     SystemBridgeProtocol.SHORTX_BEHAVIOR_SET,
                     SystemBridgeProtocol.STATUS_ICON_SET,
                     SystemBridgeProtocol.STATUS_ICON_REMOVE,

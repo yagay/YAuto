@@ -36,6 +36,17 @@ class SingleBackendExecutionPolicyTest(unittest.TestCase):
         self.assertIn('listOf("lsposed", "root")', a)
         self.assertIn('listOf("accessibility", "shizuku")', a)
 
+    def test_google_circle_search_has_native_lsposed_route(self):
+        pack = read("feature/standard/src/main/kotlin/com/yagay/yauto/feature/standard/SystemFeaturePack.kt")
+        self.assertIn("operation == SystemOperations.GOOGLE_CIRCLE_SEARCH) CapabilityIds.LSPOSED", pack)
+        backend = read("platform/xposed/src/main/kotlin/com/yagay/yauto/platform/xposed/XposedBackend.kt")
+        self.assertRegex(backend, r"(?s)request\.capability == CapabilityIds\.LSPOSED &&\s*request\.operationId in setOf\(\s*SystemBridgeProtocol\.GOOGLE_CIRCLE_SEARCH,")
+        self.assertIn("request.capability == CapabilityIds.LSPOSED -> requestSystem(request.operationId, request.payload)", backend)
+        registration = read("platform/xposed/src/main/kotlin/com/yagay/yauto/platform/xposed/XposedSystemBridgeRegistration.kt")
+        self.assertRegex(registration, r"(?s)SystemBridgeProtocol\.GOOGLE_CIRCLE_SEARCH -> \{[^}]*startGoogleCircleSearch\(classLoader\)")
+        self.assertIn('"showSessionFromSession"', registration)
+        self.assertIn('check(result == true)', registration)
+
     def test_health_scanner_reports_one_alternative_not_all_permissions(self):
         s = read("app/src/main/kotlin/com/yagay/yauto/FeatureHealthScanner.kt")
         self.assertIn('val nextOption = options.minWithOrNull(', s)

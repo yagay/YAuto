@@ -8,6 +8,7 @@ import android.content.IntentFilter
 import android.os.Binder
 import android.os.Build
 import android.os.Bundle
+import android.os.IBinder
 import android.os.PowerManager
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
@@ -21,11 +22,42 @@ import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam
 import io.github.libxposed.api.XposedModuleInterface.SystemServerStartingParam
 import java.lang.reflect.Method
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
+
+/** Invoke the native Google Circle to Search session only on explicit YAuto requests. */
+private fun startGoogleCircleSearch(classLoader: ClassLoader) {
+    val manager = classLoader.loadClass("android.os.ServiceManager")
+    val binder = manager.getMethod("getService", String::class.java)
+        .invoke(null, "voiceinteraction") as? IBinder
+        ?: error("Voice interaction service unavailable")
+    val stub = classLoader.loadClass("com.android.internal.app.IVoiceInteractionManagerService\$Stub")
+    val service = stub.getMethod("asInterface", IBinder::class.java).invoke(null, binder)
+        ?: error("Voice interaction interface unavailable")
+    val args = Bundle().apply {
+        putLong("invocation_time_ms", SystemClock.elapsedRealtime())
+        putInt("omni.entry_point", 1)
+        putBoolean("floatlens_trigger", true)
+        putString("floatlens_session_token", UUID.randomUUID().toString())
+    }
+    val method = service.javaClass.methods.filter { candidate ->
+        val types = candidate.parameterTypes
+        candidate.name == "showSessionFromSession" &&
+            types.size in 3..4 &&
+            types[0] == IBinder::class.java &&
+            types[1] == Bundle::class.java &&
+            types[2] == Int::class.javaPrimitiveType &&
+            (types.size == 3 || types[3] == String::class.java)
+    }.maxByOrNull { it.parameterCount } ?: error("Circle to Search session API unavailable")
+    val result = if (method.parameterCount == 4)
+        method.invoke(service, null, args, 7, "floatlens")
+    else method.invoke(service, null, args, 7)
+    check(result == true) { "Google Circle to Search session rejected" }
+}
 
 /** Ordered, permission-protected system-server IPC, isolated from hook lifecycle. */
 internal fun registerXposedSystemBridge(
@@ -51,6 +83,11 @@ internal fun registerXposedSystemBridge(
                     require(intent.getIntExtra("version", -1) == SystemBridgeProtocol.VERSION) { "Protocol mismatch" }
                     when (intent.getStringExtra("operation")) {
                         SystemBridgeProtocol.PING -> Unit
+                        SystemBridgeProtocol.GOOGLE_CIRCLE_SEARCH -> {
+                            emitLog(Log.INFO, "Google CTS request received", null)
+                            startGoogleCircleSearch(classLoader)
+                            emitLog(Log.INFO, "Google CTS session accepted", null)
+                        }
                         SystemBridgeProtocol.EVENT_DELIVERY_PROBE -> {
                             // Read-only diagnostic: system_server sends an authenticated
                             // echo over the SAME broadcast receiver used for real Hook
