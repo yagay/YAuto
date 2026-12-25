@@ -62,10 +62,28 @@ class ExecutionSafetyTest {
         assertTrue(result.error!!.contains("depth"))
     }
 
+    @Test fun `do while runs once before checking a false condition`() = runBlocking {
+        val node = ActionNode.DoWhile(NodeId("do"), PredicateNode.Literal(false),
+            listOf(ActionNode.Return(NodeId("body"), ConfigValue.StringValue("ran"))))
+        val result = engine().execute(rule(listOf(node)), AutomationPhase.EVENT)
+        assertTrue(result.success)
+        assertEquals(ConfigValue.StringValue("ran"), result.returnValue)
+    }
+
+    @Test fun `do while break exits the loop rather than the automation`() = runBlocking {
+        val node = ActionNode.DoWhile(NodeId("do"), PredicateNode.Literal(true),
+            listOf(ActionNode.Break(NodeId("break"))))
+        val result = engine().execute(rule(listOf(node,
+            ActionNode.Return(NodeId("after"), ConfigValue.StringValue("finished")))), AutomationPhase.EVENT)
+        assertTrue(result.success)
+        assertEquals(ConfigValue.StringValue("finished"), result.returnValue)
+    }
+
     @Test fun `loop limits fail rather than silently truncate work`() = runBlocking {
         val nodes = listOf(
             ActionNode.Repeat(NodeId("repeat"), 3, emptyList()),
             ActionNode.While(NodeId("while"), PredicateNode.Literal(true), emptyList()),
+            ActionNode.DoWhile(NodeId("do"), PredicateNode.Literal(true), emptyList()),
             ActionNode.ForEach(NodeId("each"), List(3) { ConfigValue.NullValue }, "item", emptyList()),
         )
         for (node in nodes) {

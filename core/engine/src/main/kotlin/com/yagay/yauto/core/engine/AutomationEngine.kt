@@ -146,6 +146,19 @@ class AutomationEngine(
                 }
                 Signal.Next
             }
+            is ActionNode.DoWhile -> {
+                var count = 0
+                do {
+                    currentCoroutineContext().ensureActive()
+                    if (count++ >= maxLoopIterations) return Signal.Failure(userText("engine.while_limit"))
+                    when (val signal = executeNodes(node.actions, executionId, variables, automation, flow, maxLoopIterations)) {
+                        Signal.Next, Signal.Continue -> Unit
+                        Signal.Break -> return Signal.Next
+                        else -> return signal
+                    }
+                } while (evaluatePredicate(node.condition, executionId, node.id, variables))
+                Signal.Next
+            }
             is ActionNode.ForEach -> {
                 val values = node.sourceVariable?.trim()?.takeIf { it.isNotEmpty() }?.let { sourceName ->
                     (variables.get(sourceName) as? ConfigValue.ListValue)?.value

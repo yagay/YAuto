@@ -7,6 +7,7 @@
     <string name="tree_switch">多路分支</string>
     <string name="tree_repeat">重复次数</string>
     <string name="tree_while">条件循环</string>
+    <string name="tree_do_while">先执行，再判断条件</string>
     <string name="tree_wait_until">等待条件满足</string>
     <string name="tree_foreach">遍历列表</string>
     <string name="tree_parallel">并行分支</string>
