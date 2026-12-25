@@ -24,7 +24,7 @@ fun WorkspaceData.runtimeEventFeatures(): List<FeatureRef> = buildList {
             (automation.category == null || automation.category !in disabledCategories)
     }
 
-    addAll(activeActivationEvents())
+    activeActivationEvents().forEach { add(it) }
     active.forEach { automation ->
         collectWaitEvents(automation.onEnter)
         collectWaitEvents(automation.onEvent)
