@@ -6,6 +6,8 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
 import android.os.Bundle
+import android.os.IBinder
+import java.util.UUID
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
@@ -34,6 +36,32 @@ class YAutoXposedModule : XposedModule() {
         } catch (error: Exception) { log(Log.ERROR, "YAuto", "System bridge hooks unavailable", error) }
     }
 
+
+    /** Run only for a YAuto-requested session; native Google sessions are untouched. */
+    private fun startGoogleCircleSearch() {
+        val manager = Class.forName("android.os.ServiceManager")
+        val binder = manager.getMethod("getService", String::class.java)
+            .invoke(null, "voiceinteraction") as? IBinder
+            ?: error("Voice interaction service unavailable")
+        val stub = Class.forName("com.android.internal.app.IVoiceInteractionManagerService\$Stub")
+        val service = stub.getMethod("asInterface", IBinder::class.java).invoke(null, binder)
+        val args = Bundle().apply {
+            putLong("invocation_time_ms", SystemClock.elapsedRealtime())
+            putInt("omni.entry_point", 1)
+            putBoolean("yauto_trigger", true)
+            putString("yauto_session_token", UUID.randomUUID().toString())
+        }
+        val methods = service.javaClass.methods.filter {
+            it.name == "showSessionFromSession" && it.parameterTypes.size in 3..4
+        }
+        val method = methods.firstOrNull { it.parameterTypes.size == 4 }
+            ?: methods.firstOrNull() ?: error("Circle to Search session API unavailable")
+        val result = if (method.parameterTypes.size == 4)
+            method.invoke(service, null, args, 7, "yauto")
+        else method.invoke(service, null, args, 7)
+        if (result != true) error("Google Circle to Search session rejected")
+    }
+
     private fun register(context: Context) {
         if (!registered.compareAndSet(false, true)) return
         val receiver = object : BroadcastReceiver() {
@@ -44,6 +72,7 @@ class YAutoXposedModule : XposedModule() {
                     require(intent.getIntExtra("version", -1) == SystemBridgeProtocol.VERSION) { "Protocol mismatch" }
                     when (intent.getStringExtra("operation")) {
                         SystemBridgeProtocol.PING -> Unit
+                        SystemBridgeProtocol.GOOGLE_CIRCLE_SEARCH -> startGoogleCircleSearch()
                         SystemOperations.SLEEP -> {
                             val power = context.getSystemService(PowerManager::class.java)
                             power.javaClass.getMethod("goToSleep", Long::class.javaPrimitiveType).invoke(power, SystemClock.uptimeMillis())
