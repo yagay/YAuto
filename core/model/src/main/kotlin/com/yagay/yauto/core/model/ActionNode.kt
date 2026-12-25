@@ -127,7 +127,6 @@ sealed interface ActionNode {
         val unlimited: Boolean = false,
         val continueOnTimeout: Boolean = false,
     ) : ActionNode
-    ) : ActionNode
 
     @Serializable @SerialName("call_flow")
     data class CallFlow(

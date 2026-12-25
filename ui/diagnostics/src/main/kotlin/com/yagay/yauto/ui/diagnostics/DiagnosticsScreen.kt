@@ -1,6 +1,6 @@
 package com.yagay.yauto.ui.diagnostics
 
-import androidx.activity.compose.BackHandler
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -48,14 +48,7 @@ fun DiagnosticsScreen(
 
     PageBackHandler(enabled = navigation.canGoBack, onBack = ::navigateBack)
     val records = snapshot?.records.orEmpty()
-    fun goBack() {
-        when (val current = page) {
-            DiagnosticPage.Overview -> onBack()
-            is DiagnosticPage.Source -> page = DiagnosticPage.Overview
-            is DiagnosticPage.Record -> page = DiagnosticPage.Source(current.source)
-        }
-    }
-    BackHandler(enabled = page != DiagnosticPage.Overview, onBack = ::goBack)
+
 
     Scaffold(
         topBar = {
@@ -70,7 +63,7 @@ fun DiagnosticsScreen(
                     )
                 },
                 navigationIcon = {
-                    PageBackButton(onBack = ::goBack)
+                    PageBackButton(onBack = ::navigateBack)
                 },
                 actions = {
                     if (page == DiagnosticPage.Overview) {

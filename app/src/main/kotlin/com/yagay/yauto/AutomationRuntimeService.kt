@@ -267,7 +267,6 @@ class AutomationRuntimeService : Service() {
                 )
             )
         }
-        }
         eventSources.startAll(emitter).forEach(::reportSourceFailure)
         dispatcher.dispatch(RuntimeEvent("android.event.runtime_started", source = "android.runtime"), statesOnly = true)
     }
@@ -417,7 +416,6 @@ class AutomationRuntimeService : Service() {
         AccessibilityRuntimeBridge.configureUiRuntimeEvents(subscribed)
     }
 
->>>>>>> origin/refactor/macrodroid-on-1003-20261008
     override fun onBind(intent: Intent?): IBinder? = null
     private fun registerSource(component: String, factory: () -> AndroidEventSource) { eventSources.add(component, factory)?.let(::reportSourceFailure) }
     private fun reportSourceFailure(failure: EventSourceFailure) {

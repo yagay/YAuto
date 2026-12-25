@@ -176,7 +176,8 @@ private fun ConfigMap.keyIdentity(suffix: String = ""): ConfiguredKey {
 }
 
 private fun matchesConfiguredKey(expected: ConfiguredKey, actual: ConfiguredKey): Boolean {
-    if (!expected.configured || !actual.configured) return false
+    if (!expected.configured) return true
+    if (!actual.configured) return false
     if (expected.keyCode != null && actual.keyCode != null) return expected.keyCode == actual.keyCode
     if (expected.scanCode != null && actual.scanCode != null) return expected.scanCode == actual.scanCode
     if (expected.linuxEvKey != null && actual.linuxEvKey != null) return expected.linuxEvKey == actual.linuxEvKey
