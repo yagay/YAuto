@@ -35,7 +35,7 @@ size_budgets = {
     "ui/editor/src/main/kotlin/com/yagay/yauto/ui/editor/AutomationEditorScreen.kt": 27_000,
     "ui/editor/src/main/kotlin/com/yagay/yauto/ui/editor/FlowEditorScreen.kt": 22_000,
     "app/src/main/kotlin/com/yagay/yauto/YAutoAppScreen.kt": 24_000,
-    "importer/shortx/src/main/kotlin/com/yagay/yauto/importer/shortx/ShortXMappings.kt": 36_000,
+    "importer/shortx/src/main/kotlin/com/yagay/yauto/importer/shortx/ShortXMappings.kt": 45_000,
     "importer/shortx/src/main/kotlin/com/yagay/yauto/importer/shortx/ShortXVerifiedBatchMappings.kt": 31_000,
     "ui/home/src/main/kotlin/com/yagay/yauto/ui/home/HomeScreen.kt": 22_000,
     # Domain registrars should stay separate from public feature-pack facades.

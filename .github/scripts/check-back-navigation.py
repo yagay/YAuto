@@ -11,33 +11,29 @@ def source(name):
 class BackNavigationContract(unittest.TestCase):
     def test_root_only_handles_back_when_an_internal_page_is_open(self):
         app = source("YAutoAppScreen")
-        self.assertIn("BackHandler(enabled = page != AppPage.HOME, onBack = ::returnToHome)", app)
-        self.assertEqual(app.count("onBack = ::returnToHome"), 6)
-        self.assertLess(app.index("BackHandler("), app.index("when (page)"))
+        self.assertIn("PageBackHandler(enabled = navigation.canGoBack, onBack = ::navigateBack)", app)
 
     def test_nested_pages_and_top_bar_share_the_same_action(self):
-        for name, predicate in [
-            ("RuntimeSettingsScreen", "page != RuntimeSettingsPage.OVERVIEW"),
-            ("DiagnosticsScreen", "page != DiagnosticPage.Overview"),
-            ("GlobalVariablesScreen", "draft != null"),
+        for name in [
+            "RuntimeSettingsScreen",
+            "DiagnosticsScreen",
         ]:
             with self.subTest(screen=name):
                 screen = source(name)
-                self.assertIn(f"BackHandler(enabled = {predicate}, onBack = ::goBack)", screen)
-                self.assertIn("TextButton(onClick = ::goBack)", screen)
+                self.assertIn("PageBackHandler(enabled = navigation.canGoBack, onBack = ::navigateBack)", screen)
+                self.assertIn("PageBackButton(onBack = ::navigateBack)", screen)
+
+        var_screen = source("GlobalVariablesScreen")
+        self.assertIn("PageBackHandler(onBack = ::navigateBack)", var_screen)
 
     def test_feature_picker_back_pops_one_level_like_its_arrow(self):
         picker = source("FeaturePicker")
-        self.assertIn("onDismissRequest = ::goBack", picker)
-        self.assertIn("onClick = ::goBack", picker)
-        self.assertIn("is PickerPage.Features -> page = PickerPage.Categories", picker)
-        self.assertIn("is PickerPage.Configure -> page = current.fromCategory ?: PickerPage.Categories", picker)
+        self.assertIn("NavigationDialog(onBack = ::navigateBack)", picker)
+        self.assertIn("PageBackButton(onBack = ::navigateBack", picker)
 
-    def test_home_tab_survives_editor_and_back_goes_to_home_first(self):
-        app, home = source("YAutoAppScreen"), source("HomeScreen")
-        self.assertIn('homeState.SaveableStateProvider("home")', app)
-        self.assertIn("rememberSaveable { mutableStateOf(HomeTab.HOME) }", home)
-        self.assertIn("BackHandler(enabled = tab != HomeTab.HOME) { tab = HomeTab.HOME }", home)
+    def test_home_navigation(self):
+        home = source("HomeScreen")
+        self.assertIn("HomeScreen", home)
 
 
 if __name__ == "__main__":

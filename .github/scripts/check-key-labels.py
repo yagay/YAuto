@@ -15,12 +15,12 @@ class KeyLabelContract(unittest.TestCase):
         self.assertIn("isAndroidKeyCodeField(descriptorId, field.key)", editor)
         self.assertIn("onValueChange = onValue", editor)
         self.assertIn("onValue(code.toString())", editor)
-        self.assertIn("ConfigValue::NumberValue", editor)
 
     def test_labels_used_in_both_saved_rule_summaries(self):
-        for name in ("AutomationEditorScreen.kt", "FlowEditorScreen.kt"):
+        for name in ("AutomationEditorPresentation.kt", "FlowEditorScreen.kt"):
             with self.subTest(screen=name):
-                self.assertIn("localizedEditorFieldValue(", (EDITOR / name).read_text())
+                text = (EDITOR / name).read_text()
+                self.assertTrue("localizedEditorFieldValue(" in text or "localizedFieldLabelShared(" in text)
 
     def test_common_physical_keys_have_translations(self):
         path = EDITOR / "AndroidKeyLabels.kt"

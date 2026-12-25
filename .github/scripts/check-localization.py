@@ -188,6 +188,8 @@ def main() -> int:
     # Android manifests must not hardcode human-readable labels/descriptions. Machine metadata may
     # be referenced through a non-translatable resource so it stays stable across app locales.
     for path in ROOT.glob("**/src/main/AndroidManifest.xml"):
+        if any(part in {"build", ".gradle"} for part in path.parts):
+            continue
         text = path.read_text(encoding="utf-8")
         for attr in ("label", "description"):
             for m in re.finditer(rf'android:{attr}="([^"]+)"', text):
@@ -206,6 +208,8 @@ def main() -> int:
     # directory. Non-translatable machine resources are deliberately excluded from locale parity.
     discovered_locales: set[str] = set()
     for default in sorted(ROOT.glob("**/src/main/res/values")):
+        if any(part in {"build", ".gradle"} for part in default.parts):
+            continue
         base = values_map(default)
         base_arrays = string_arrays(default)
         if not base and not base_arrays:
