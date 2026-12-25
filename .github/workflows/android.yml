@@ -24,6 +24,8 @@ jobs:
           gradle-version: '9.4.1'
       - name: Localization guard
         run: python3 .github/scripts/check-localization.py
+      - name: Back navigation guard
+        run: python3 .github/scripts/check-back-navigation.py
       - name: Android key labels guard
         run: python3 .github/scripts/check-key-labels.py
       - name: Localization quality guard

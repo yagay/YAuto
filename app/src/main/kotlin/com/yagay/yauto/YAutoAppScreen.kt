@@ -1,5 +1,6 @@
 package com.yagay.yauto
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
@@ -16,6 +17,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -61,6 +63,7 @@ private enum class AppPage {
 internal fun YAutoAppScreen(graph: AppGraph) {
     val context = LocalContext.current
     var page by remember { mutableStateOf(AppPage.HOME) }
+    val homeState = rememberSaveableStateHolder()
     var editingAutomation by remember { mutableStateOf<Automation?>(null) }
     var editingFlow by remember { mutableStateOf<Flow?>(null) }
     var workspaceReady by remember { mutableStateOf(false) }
@@ -275,6 +278,13 @@ internal fun YAutoAppScreen(graph: AppGraph) {
         )
     }
 
+    fun returnToHome() {
+        editingAutomation = null
+        editingFlow = null
+        page = AppPage.HOME
+    }
+    BackHandler(enabled = page != AppPage.HOME, onBack = ::returnToHome)
+
     when (page) {
         AppPage.AUTOMATION -> AutomationEditorScreen(
             flows = workspace.flows,
@@ -291,10 +301,7 @@ internal fun YAutoAppScreen(graph: AppGraph) {
                 editingAutomation = null
                 page = AppPage.HOME
             },
-            onBack = {
-                editingAutomation = null
-                page = AppPage.HOME
-            },
+            onBack = ::returnToHome,
         )
 
         AppPage.FLOW -> FlowEditorScreen(
@@ -308,10 +315,7 @@ internal fun YAutoAppScreen(graph: AppGraph) {
                 editingFlow = null
                 page = AppPage.HOME
             },
-            onBack = {
-                editingFlow = null
-                page = AppPage.HOME
-            },
+            onBack = ::returnToHome,
         )
 
         AppPage.VARIABLES -> GlobalVariablesScreen(
@@ -320,10 +324,10 @@ internal fun YAutoAppScreen(graph: AppGraph) {
                 saveWorkspace(workspace.copy(globalVariables = it))
                 page = AppPage.HOME
             },
-            onBack = { page = AppPage.HOME },
+            onBack = ::returnToHome,
         )
 
-        AppPage.SETTINGS -> RuntimeSettingsScreen(graph, onBack = { page = AppPage.HOME })
+        AppPage.SETTINGS -> RuntimeSettingsScreen(graph, onBack = ::returnToHome)
 
         AppPage.DIAGNOSTICS -> DiagnosticsScreen(
             statuses = statuses,
@@ -341,94 +345,96 @@ internal fun YAutoAppScreen(graph: AppGraph) {
                 }
             },
             onExport = { diagnosticsExportLauncher.launch("YAuto-diagnostic.json") },
-            onBack = { page = AppPage.HOME },
+            onBack = ::returnToHome,
         )
 
-        AppPage.HOME -> HomeScreen(
-            flows = workspace.flows,
-            onNewFlow = {
-                editingFlow = null
-                page = AppPage.FLOW
-            },
-            onEditFlow = {
-                editingFlow = it
-                page = AppPage.FLOW
-            },
-            onDeleteFlow = { flow ->
-                if (workspace.references(flow.id)) {
-                    importSummary = context.getString(TextR.string.main_flow_still_referenced)
-                } else {
-                    saveWorkspace(workspace.copy(flows = workspace.flows.filterNot { it.id == flow.id }))
-                }
-            },
-            onEditVariables = { page = AppPage.VARIABLES },
-            onOpenSettings = { page = AppPage.SETTINGS },
-            onBackup = {
-                backupText = WorkspaceBackupCodec.encode(workspace, "0.1.0")
-                backupLauncher.launch("YAuto-backup.json")
-            },
-            onRestore = { restoreLauncher.launch(arrayOf("application/json", "*/*")) },
-            featureCount = graph.features.allDescriptors().size,
-            automations = workspace.automations,
-            flowCount = workspace.flows.size,
-            importerNames = graph.importers.all().map { it.displayName },
-            importSummary = importSummary,
-            runtimeSummary = runtimeSummary,
-            onNewAutomation = {
-                editingAutomation = null
-                page = AppPage.AUTOMATION
-            },
-            onEditAutomation = { automation ->
-                editingAutomation = automation
-                page = AppPage.AUTOMATION
-            },
-            onToggleAutomation = { automation, enabled ->
-                val updated = workspace.copy(
-                    automations = workspace.automations.map {
-                        if (it.id == automation.id) it.copy(enabled = enabled) else it
+        AppPage.HOME -> homeState.SaveableStateProvider("home") {
+            HomeScreen(
+                flows = workspace.flows,
+                onNewFlow = {
+                    editingFlow = null
+                    page = AppPage.FLOW
+                },
+                onEditFlow = {
+                    editingFlow = it
+                    page = AppPage.FLOW
+                },
+                onDeleteFlow = { flow ->
+                    if (workspace.references(flow.id)) {
+                        importSummary = context.getString(TextR.string.main_flow_still_referenced)
+                    } else {
+                        saveWorkspace(workspace.copy(flows = workspace.flows.filterNot { it.id == flow.id }))
                     }
-                )
-                saveWorkspace(updated, automation.id)
-            },
-            onDeleteAutomation = { automation ->
-                val updated = workspace.copy(
-                    automations = workspace.automations.filterNot { it.id == automation.id }
-                )
-                saveWorkspace(updated, automation.id)
-            },
-            onImport = {
-                importLauncher.launch(
-                    arrayOf(
-                        "application/json",
-                        "text/xml",
-                        "application/xml",
-                        "application/octet-stream",
-                        "*/*",
+                },
+                onEditVariables = { page = AppPage.VARIABLES },
+                onOpenSettings = { page = AppPage.SETTINGS },
+                onBackup = {
+                    backupText = WorkspaceBackupCodec.encode(workspace, "0.1.0")
+                    backupLauncher.launch("YAuto-backup.json")
+                },
+                onRestore = { restoreLauncher.launch(arrayOf("application/json", "*/*")) },
+                featureCount = graph.features.allDescriptors().size,
+                automations = workspace.automations,
+                flowCount = workspace.flows.size,
+                importerNames = graph.importers.all().map { it.displayName },
+                importSummary = importSummary,
+                runtimeSummary = runtimeSummary,
+                onNewAutomation = {
+                    editingAutomation = null
+                    page = AppPage.AUTOMATION
+                },
+                onEditAutomation = { automation ->
+                    editingAutomation = automation
+                    page = AppPage.AUTOMATION
+                },
+                onToggleAutomation = { automation, enabled ->
+                    val updated = workspace.copy(
+                        automations = workspace.automations.map {
+                            if (it.id == automation.id) it.copy(enabled = enabled) else it
+                        }
                     )
-                )
-            },
-            onRunManual = {
-                operation {
-                    val result = graph.runtime.dispatch(
-                        RuntimeEvent(
-                            typeId = "core.event.manual",
-                            payload = mapOf("name" to ConfigValue.StringValue("home-test")),
-                            source = "ui",
+                    saveWorkspace(updated, automation.id)
+                },
+                onDeleteAutomation = { automation ->
+                    val updated = workspace.copy(
+                        automations = workspace.automations.filterNot { it.id == automation.id }
+                    )
+                    saveWorkspace(updated, automation.id)
+                },
+                onImport = {
+                    importLauncher.launch(
+                        arrayOf(
+                            "application/json",
+                            "text/xml",
+                            "application/xml",
+                            "application/octet-stream",
+                            "*/*",
                         )
                     )
-                    runtimeSummary = context.getString(
-                        TextR.string.main_runtime_summary_format,
-                        result.runs.size,
-                    )
-                }
-            },
-            onOpenDiagnostics = {
-                page = AppPage.DIAGNOSTICS
-                operation {
-                    statuses = graph.diagnosticRegistry.all().map { it.status() }
-                }
-            },
-        )
+                },
+                onRunManual = {
+                    operation {
+                        val result = graph.runtime.dispatch(
+                            RuntimeEvent(
+                                typeId = "core.event.manual",
+                                payload = mapOf("name" to ConfigValue.StringValue("home-test")),
+                                source = "ui",
+                            )
+                        )
+                        runtimeSummary = context.getString(
+                            TextR.string.main_runtime_summary_format,
+                            result.runs.size,
+                        )
+                    }
+                },
+                onOpenDiagnostics = {
+                    page = AppPage.DIAGNOSTICS
+                    operation {
+                        statuses = graph.diagnosticRegistry.all().map { it.status() }
+                    }
+                },
+            )
+        }
     }
 }
 
