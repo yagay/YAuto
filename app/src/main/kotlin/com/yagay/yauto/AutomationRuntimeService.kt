@@ -23,9 +23,8 @@ import com.yagay.yauto.core.model.userText
 import com.yagay.yauto.core.runtime.HardwareKeyEventArbiter
 import com.yagay.yauto.core.storage.WorkspaceData
 import com.yagay.yauto.core.storage.runtimeEventFeatureIds
+import com.yagay.yauto.core.storage.runtimeEventFeatures
 import com.yagay.yauto.platform.accessibility.AccessibilityRuntimeBridge
-import com.yagay.yauto.platform.accessibility.HardwareKeyGestures
-import com.yagay.yauto.platform.accessibility.PhysicalKey
 import com.yagay.yauto.platform.android.*
 import com.yagay.yauto.platform.xposed.XposedHookRuntimeBridge
 import com.yagay.yauto.platform.xposed.XposedSystemEventRuntimeBridge
@@ -80,6 +79,32 @@ class AutomationRuntimeService : Service() {
                 configureLsposedSubscriptions(data)
             }
         }
+        val dispatcher = RuntimeEventDispatcher(appGraph, scope)
+        runtimeDispatcher = dispatcher
+        safetyController = RuntimeSafetyController(this, appGraph, scope)
+        hardwareKeyGestureEngine = HardwareKeyGestureEngine(scope) { derived ->
+            if (!HardwareKeyCaptureSession.active && !RuntimeEmergencyState.isPaused()) {
+                dispatcher.dispatch(derived)
+            }
+        }
+        hardwareKeyArbiter = HardwareKeyEventArbiter(
+            publish = { chosen ->
+                safetyController?.observeKey(chosen)
+                if (!RuntimeEmergencyState.isPaused()) {
+                    dispatcher.dispatch(chosen)
+                    hardwareKeyGestureEngine?.accept(chosen)
+                } else {
+                    hardwareKeyGestureEngine?.clear()
+                }
+            },
+            schedule = { milliseconds, callback ->
+                scope.launch {
+                    delay(milliseconds)
+                    callback()
+                }
+            },
+            privilegedFirst = { RuntimeSettingsPreferences.preferRootWhenAvailable(this) },
+        )
         workspaceSubscription = appGraph.workspace.addListener { data ->
             workspaceRevision.incrementAndGet()
             workspaceSubscriptions.trySend(data)
@@ -92,28 +117,6 @@ class AutomationRuntimeService : Service() {
                 if (workspaceRevision.get() == baselineRevision) workspaceSubscriptions.trySend(data)
             }
         }
-        val dispatcher = RuntimeEventDispatcher(appGraph, scope)
-        runtimeDispatcher = dispatcher
-        safetyController = RuntimeSafetyController(this, appGraph, scope)
-        hardwareKeyGestureEngine = HardwareKeyGestureEngine(scope) { derived ->
-            dispatcher.dispatch(derived)
-        }
-        hardwareKeyArbiter = HardwareKeyEventArbiter(
-            publish = { chosen ->
-                safetyController?.observeKey(chosen)
-                if (!RuntimeEmergencyState.isPaused()) {
-                    dispatcher.dispatch(chosen)
-                    hardwareKeyGestureEngine?.accept(chosen)
-                }
-            },
-            schedule = { milliseconds, callback ->
-                scope.launch {
-                    delay(milliseconds)
-                    callback()
-                }
-            },
-            privilegedFirst = { RuntimeSettingsPreferences.preferRootWhenAvailable(this) },
-        )
         registerRuntimeEventSources(this, appGraph, ::registerSource)
         // The learned OEM raw-key reader must actually be registered. It stays
         // dormant unless an enabled rule contains a validated hidden EV_KEY map.
@@ -224,6 +227,7 @@ class AutomationRuntimeService : Service() {
                         "scanCode" to ConfigValue.NumberValue(key.scanCode.toDouble()),
                         "action" to ConfigValue.StringValue(action),
                         "repeatCount" to ConfigValue.NumberValue(key.repeatCount.toDouble()),
+                        "canceled" to ConfigValue.BooleanValue(key.canceled),
                         "metaState" to ConfigValue.NumberValue(key.metaState.toDouble()),
                         "deviceId" to ConfigValue.NumberValue(key.deviceId.toDouble()),
                         "deviceName" to ConfigValue.StringValue(key.deviceName),
@@ -368,7 +372,7 @@ class AutomationRuntimeService : Service() {
         event: RuntimeEvent,
     ) {
         // Editing/learning must not execute an existing rule bound to this key.
-        if (HardwareKeyCaptureSession.active) return
+        if (HardwareKeyCaptureSession.active) return hardwareKeyGestureEngine?.clear() ?: Unit
         // One arbiter for Root, LSPosed and Accessibility. Do not allow the
         // quickest (possibly lower-priority) observer to trigger twice.
         hardwareKeyArbiter?.accept(event) ?: dispatcher.dispatch(event)
@@ -393,6 +397,7 @@ class AutomationRuntimeService : Service() {
         // workspace's active triggers; Accessibility must not push a duplicate
         // stream when no hardware-key rules exist.
         val activeIds = workspace.runtimeEventFeatureIds()
+        hardwareKeyGestureEngine?.configure(workspace.runtimeEventFeatures())
         hardwareKeyAutomationEnabled = RuntimeSettingsPreferences.keyEventPrompt(this) ||
             RuntimeSettingsPreferences.emergencyPowerKey(this) || activeIds.any {
                 it == "android.event.hardware_key" ||

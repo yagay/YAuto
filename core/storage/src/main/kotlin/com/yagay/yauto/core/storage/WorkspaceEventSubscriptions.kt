@@ -12,15 +12,19 @@ import com.yagay.yauto.core.model.ConfigValue
  * Keeping this index in core storage gives Android event sources and Accessibility one canonical
  * subscription view instead of each backend independently rescanning workspace structure.
  */
-fun WorkspaceData.runtimeEventFeatureIds(): Set<String> = buildSet {
+fun WorkspaceData.runtimeEventFeatureIds(): Set<String> =
+    runtimeEventFeatures().mapTo(linkedSetOf(), FeatureRef::typeId)
+
+/** The same subscription view, retaining per-trigger settings such as press thresholds. */
+fun WorkspaceData.runtimeEventFeatures(): List<FeatureRef> = buildList {
     // Global pause must also stop expensive configured listeners, not only dispatch execution.
-    if (!runtimeEnabled) return@buildSet
+    if (!runtimeEnabled) return@buildList
     val active = automations.filter { automation ->
         automation.enabled &&
             (automation.category == null || automation.category !in disabledCategories)
     }
 
-    activeActivationEvents().forEach { add(it.typeId) }
+    addAll(activeActivationEvents())
     active.forEach { automation ->
         collectWaitEvents(automation.onEnter)
         collectWaitEvents(automation.onEvent)
@@ -36,10 +40,10 @@ private fun runtimeTriggerKey(automation: com.yagay.yauto.core.model.Automation,
     return automation.id.value + "|" + sourceType.ifBlank { feature.typeId } + "|" + tag
 }
 
-private fun MutableSet<String>.collectWaitEvents(nodes: List<ActionNode>) {
+private fun MutableList<FeatureRef>.collectWaitEvents(nodes: List<ActionNode>) {
     nodes.walk().forEach { node ->
         if (node is ActionNode.WaitEvent) {
-            addAll(node.events.map(FeatureRef::typeId))
+            addAll(node.events)
         }
     }
 }

@@ -165,4 +165,17 @@ class WorkspaceEventSubscriptionsTest {
             workspace.copy(runtimeEnabled = false).activeActivationEvents().map { it.typeId }.toList())
     }
 
+
+    @Test fun `gesture subscription retains the actual threshold and count settings`() {
+        val gesture = FeatureRef("android.event.hardware_key_gesture", config = mapOf(
+            "gesture" to com.yagay.yauto.core.model.ConfigValue.StringValue("long_press"),
+            "keyCode" to com.yagay.yauto.core.model.ConfigValue.NumberValue(24.0),
+            "longPressMs" to com.yagay.yauto.core.model.ConfigValue.NumberValue(750.0),
+        ))
+        val data = WorkspaceData(automations = listOf(Automation(
+            AutomationId("gesture"), "Gesture", activation = Activation(events = listOf(gesture)),
+        )))
+        assertEquals(listOf(gesture), data.runtimeEventFeatures())
+        assertEquals(emptyList<FeatureRef>(), data.copy(runtimeEnabled = false).runtimeEventFeatures())
+    }
 }

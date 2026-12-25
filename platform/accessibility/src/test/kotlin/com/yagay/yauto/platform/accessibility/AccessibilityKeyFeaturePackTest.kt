@@ -67,4 +67,23 @@ class AccessibilityKeyFeaturePackTest {
         assertFalse(matchesHardwareKey(double, raw))
         assertFalse(matchesHardwareKey(double, gesture + ("keyCode" to ConfigValue.NumberValue(25.0))))
     }
+
+    @Test fun classifiedLongPressMatchesOnlyItsOwnThresholdAndNotSingle() {
+        val key = ConfigValue.NumberValue(24.0)
+        val event = mapOf(
+            "keyCode" to key,
+            "gesture" to ConfigValue.StringValue("long_press"),
+            "pressCount" to ConfigValue.NumberValue(1.0),
+            "maxHoldMs" to ConfigValue.NumberValue(800.0),
+            "longPressThresholdMs" to ConfigValue.NumberValue(800.0),
+        )
+        fun config(gesture: String, threshold: Double) = mapOf(
+            "keyCode" to key,
+            "gesture" to ConfigValue.StringValue(gesture),
+            "longPressMs" to ConfigValue.NumberValue(threshold),
+        )
+        assertTrue(matchesHardwareKeyGesture(config("long_press", 800.0), event))
+        assertFalse(matchesHardwareKeyGesture(config("long_press", 500.0), event))
+        assertFalse(matchesHardwareKeyGesture(config("single_press", 1000.0), event))
+    }
 }

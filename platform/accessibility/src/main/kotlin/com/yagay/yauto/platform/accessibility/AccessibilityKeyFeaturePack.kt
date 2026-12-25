@@ -41,7 +41,8 @@ class AccessibilityKeyFeaturePack : FeaturePack {
                 ownerPackId = id,
             )
         ) { feature, ctx ->
-            ctx.event.typeId == "android.event.hardware_key" &&
+            (ctx.event.typeId == "android.event.hardware_key" ||
+                ctx.event.typeId == "android.event.hardware_key_gesture") &&
                 matchesHardwareKey(feature.config, ctx.event.payload)
         }
 
@@ -114,7 +115,12 @@ internal fun matchesHardwareKey(config: ConfigMap, payload: ConfigMap): Boolean 
     if (!matchesConfiguredKey(config.keyIdentity(), payload.keyIdentity())) return false
     val expectedAction = config.string("action", "any")
     val gesture = payload.string("gesture")
-    if (gesture.isNotEmpty()) return expectedAction == gesture
+    if (gesture.isNotEmpty()) {
+        if (expectedAction != gesture) return false
+        val emittedThreshold = payload["longPressThresholdMs"].numberOrNull()?.toLong()
+        return gesture != "long_press" || emittedThreshold == null ||
+            emittedThreshold == hardwareKeyLongPressThresholdMs(config)
+    }
     if (expectedAction != "any" && payload.string("action") != expectedAction) return false
     if (config.boolean("initialOnly") && (payload["repeatCount"].numberOrNull()?.toInt() ?: 0) > 0) return false
     return true
@@ -124,12 +130,18 @@ internal fun matchesHardwareKeyGesture(config: ConfigMap, payload: ConfigMap): B
     if (!matchesConfiguredKey(config.keyIdentity(), payload.keyIdentity())) return false
     val pressCount = payload["pressCount"].numberOrNull()?.toInt() ?: return false
     val maxHoldMs = payload["maxHoldMs"].numberOrNull() ?: 0.0
-    val thresholdMs = (config["longPressMs"].numberOrNull() ?: 500.0).coerceAtLeast(1.0)
-    return when (config.string("gesture", "single_press")) {
+    val thresholdMs = hardwareKeyLongPressThresholdMs(config).toDouble()
+    val expected = config.string("gesture", "single_press")
+    val classified = payload.string("gesture")
+    if (classified.isNotEmpty() && classified != expected) return false
+    return when (expected) {
         "single_press" -> pressCount == 1 && maxHoldMs < thresholdMs
         "double_press" -> pressCount == 2
         "triple_press" -> pressCount >= 3
-        "long_press" -> pressCount == 1 && maxHoldMs >= thresholdMs
+        "long_press" -> pressCount == 1 && maxHoldMs >= thresholdMs &&
+            (payload["longPressThresholdMs"].numberOrNull()?.toLong()?.let {
+                it == hardwareKeyLongPressThresholdMs(config)
+            } ?: true)
         else -> false
     }
 }
@@ -148,6 +160,14 @@ internal fun matchesHardwareKeyCombo(config: ConfigMap, payload: ConfigMap): Boo
             matchesConfiguredKey(expected2, actual1)
         )
 }
+
+/** Shared by the event matcher and runtime gesture planning, including learned OEM identities. */
+fun matchesHardwareKeyIdentity(config: ConfigMap, payload: ConfigMap): Boolean =
+    matchesConfiguredKey(config.keyIdentity(), payload.keyIdentity())
+
+fun hardwareKeyLongPressThresholdMs(config: ConfigMap): Long =
+    kotlin.math.ceil(config["longPressMs"].numberOrNull()?.takeIf { it.isFinite() } ?: 500.0)
+        .coerceAtLeast(1.0).toLong()
 
 private fun ConfigMap.keyIdentity(suffix: String = ""): ConfiguredKey {
     val hidden = (this["hardwareIdentity$suffix"] as? ConfigValue.ObjectValue)?.value.orEmpty()

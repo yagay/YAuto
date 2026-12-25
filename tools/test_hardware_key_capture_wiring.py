@@ -71,6 +71,18 @@ class HardwareKeyCaptureWiringTest(unittest.TestCase):
         self.assertNotIn("graph.hardwareKeys.enrichRawCapture(best)", s)
         self.assertIn("A key-layout guess is not an observed Android KeyEvent", s)
 
+    def test_unified_gesture_recognizer_uses_workspace_configuration(self):
+        app = source("app/src/main/kotlin/com/yagay/yauto/HardwareKeyGestureEngine.kt")
+        runtime = source("app/src/main/kotlin/com/yagay/yauto/AutomationRuntimeService.kt")
+        core = source("core/runtime/src/main/kotlin/com/yagay/yauto/core/runtime/HardwareKeyGestureRecognizer.kt")
+        self.assertIn("HardwareKeyGestureRecognizer(", app)
+        self.assertIn("matchesHardwareKeyIdentity(it.config, event.payload)", app)
+        self.assertIn("hardwareKeyGestureEngine?.configure(workspace.runtimeEventFeatures())", runtime)
+        self.assertIn("hardwareKeyGestureEngine?.accept(chosen)", runtime)
+        self.assertIn('down.timers += schedule(threshold)', core)
+        self.assertIn('down.count == 2 && plan.double && !plan.triple', core)
+        self.assertIn('down.count == 3 && plan.triple', core)
+
     def test_lsposed_capture_uses_authenticated_event_envelope(self):
         s = source("platform/xposed/src/main/kotlin/com/yagay/yauto/platform/xposed/XposedHardwareKeyEventHandler.kt")
         method = s.split("private fun emitHardwareKeyCapture(", 1)[1]
