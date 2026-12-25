@@ -7,6 +7,7 @@
     <string name="tree_switch">Switch</string>
     <string name="tree_repeat">Repeat count</string>
     <string name="tree_while">Conditional loop</string>
+    <string name="tree_do_while">Run first, then check condition</string>
     <string name="tree_wait_until">Wait until condition</string>
     <string name="tree_foreach">For each</string>
     <string name="tree_parallel">Parallel branches</string>

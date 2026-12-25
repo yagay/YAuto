@@ -112,6 +112,9 @@ fun ActionTreeDialog(
                         stringResource(TextR.string.tree_while) to {
                             ActionNode.While(nodeId(), PredicateNode.Literal(false), emptyList())
                         },
+                        stringResource(TextR.string.tree_do_while) to {
+                            ActionNode.DoWhile(nodeId(), PredicateNode.Literal(false), emptyList())
+                        },
                         stringResource(TextR.string.tree_wait_until) to {
                             ActionNode.WaitUntil(nodeId(), PredicateNode.Literal(false))
                         },
@@ -186,6 +189,7 @@ private fun nodeLabel(
     is ActionNode.Switch -> stringResource(TextR.string.tree_switch_count_format, node.cases.size)
     is ActionNode.Repeat -> stringResource(TextR.string.node_repeat_format, node.times)
     is ActionNode.While -> stringResource(TextR.string.tree_while)
+    is ActionNode.DoWhile -> stringResource(TextR.string.tree_do_while)
     is ActionNode.WaitUntil -> stringResource(TextR.string.tree_wait_until)
     is ActionNode.ForEach -> stringResource(TextR.string.tree_foreach_variable_format, node.variableName)
     is ActionNode.Parallel -> stringResource(TextR.string.tree_parallel_count_format, node.branches.size)
@@ -314,15 +318,12 @@ private fun NodeDialog(
                             children(loopLabel, node.actions) { draft = node.copy(actions = it) }
                         }
                     }
-                    is ActionNode.While -> {
-                        TextButton(onClick = {
-                            condition(node.condition) { draft = node.copy(condition = it) }
-                        }) { Text(stringResource(TextR.string.tree_edit_loop_condition)) }
-                        val loopLabel = stringResource(TextR.string.tree_loop_actions)
-                        BranchButton(loopLabel, node.actions) {
-                            children(loopLabel, node.actions) { draft = node.copy(actions = it) }
-                        }
-                    }
+                    is ActionNode.While -> LoopFields(node.condition, node.actions,
+                        ::condition, ::children,
+                        { draft = node.copy(condition = it) }, { draft = node.copy(actions = it) })
+                    is ActionNode.DoWhile -> LoopFields(node.condition, node.actions,
+                        ::condition, ::children,
+                        { draft = node.copy(condition = it) }, { draft = node.copy(actions = it) })
                     is ActionNode.WaitUntil -> {
                         TextButton(onClick = {
                             condition(node.condition) { draft = node.copy(condition = it) }
@@ -464,6 +465,20 @@ private fun NodeDialog(
             },
         )
     }
+}
+
+@Composable
+private fun LoopFields(
+    test: PredicateNode, body: List<ActionNode>,
+    editTest: (PredicateNode, (PredicateNode) -> Unit) -> Unit,
+    editBody: (String, List<ActionNode>, (List<ActionNode>) -> Unit) -> Unit,
+    saveTest: (PredicateNode) -> Unit, saveBody: (List<ActionNode>) -> Unit,
+) {
+    TextButton(onClick = { editTest(test, saveTest) }) {
+        Text(stringResource(TextR.string.tree_edit_loop_condition))
+    }
+    val label = stringResource(TextR.string.tree_loop_actions)
+    BranchButton(label, body) { editBody(label, body, saveBody) }
 }
 
 @Composable

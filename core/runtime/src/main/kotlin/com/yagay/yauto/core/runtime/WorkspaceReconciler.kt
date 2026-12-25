@@ -57,6 +57,10 @@ class WorkspaceReconciler(
             condition = predicate(value.condition),
             actions = actions(value.actions),
         )
+        is ActionNode.DoWhile -> value.copy(
+            condition = predicate(value.condition),
+            actions = actions(value.actions),
+        )
         is ActionNode.ForEach -> value.copy(actions = actions(value.actions))
         is ActionNode.Parallel -> value.copy(branches = value.branches.map(::actions))
         is ActionNode.Try -> value.copy(
