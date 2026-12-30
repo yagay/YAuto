@@ -302,7 +302,34 @@ internal fun PickerBackedField(
             }
         }
     }
-    if (showPicker) {
+    if (showPicker && hardwareKeyField) {
+        PhysicalKeyPickerDialog(
+            current = value,
+            onDismiss = { showPicker = false },
+            onPick = { chosen ->
+                selectedOption = chosen
+                manualEntry = false
+                onValue(chosen.value)
+                showPicker = false
+            },
+            onRecord = {
+                showPicker = false
+                scope.launch {
+                    capturingKey = true
+                    val captured = runCatching { captureHardwareKey(10_000L) }.getOrNull()
+                    lastCapturedKey = captured
+                    capturingKey = false
+                    if (captured != null && captured.keyCode > 0) {
+                        onValue(captured.keyCode.toString())
+                        onHardwareKeyCaptured(captured)
+                    } else {
+                        Toast.makeText(context, context.getString(TextR.string.hardware_key_capture_timeout), Toast.LENGTH_LONG).show()
+                    }
+                }
+            },
+        )
+    }
+    if (showPicker && !hardwareKeyField) {
         SystemValuePickerDialog(
             picker = picker,
             descriptorId = descriptorId,
@@ -320,6 +347,104 @@ internal fun PickerBackedField(
                 showPicker = false
             },
         )
+    }
+}
+
+/** A dedicated, compact physical-button selector; generic key codes stay in manual mode. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PhysicalKeyPickerDialog(
+    current: String,
+    onDismiss: () -> Unit,
+    onPick: (SystemPickerOption) -> Unit,
+    onRecord: () -> Unit,
+) {
+    val context = LocalContext.current
+    val locale = currentEditorLocale()
+    val labels = listOf(
+        android.view.KeyEvent.KEYCODE_POWER to "Power",
+        android.view.KeyEvent.KEYCODE_VOLUME_UP to "Volume up",
+        android.view.KeyEvent.KEYCODE_VOLUME_DOWN to "Volume down",
+        android.view.KeyEvent.KEYCODE_BACK to "Back",
+        android.view.KeyEvent.KEYCODE_HEADSETPHOOK to "Headset",
+        android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE to "Play / pause",
+        android.view.KeyEvent.KEYCODE_CAMERA to "Camera",
+        android.view.KeyEvent.KEYCODE_MEDIA_NEXT to "Next track",
+        android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS to "Previous track",
+    )
+    val options = remember(locale) {
+        labels.map { (code, name) ->
+            val native = android.view.KeyEvent.keyCodeToString(code)
+            SystemPickerOption(code.toString(), name, "$native ($code)")
+        }
+    }
+    var selected by remember(current) { mutableStateOf(current) }
+    var mode by remember { mutableIntStateOf(0) }
+    var manual by remember(current) { mutableStateOf(current) }
+    NavigationDialog(onBack = onDismiss) {
+        Scaffold(topBar = {
+            TopAppBar(
+                title = { Text(stringResource(TextR.string.hardware_key_capture_button)) },
+                navigationIcon = {
+                    TextButton(onClick = onDismiss) { Text(stringResource(TextR.string.common_close)) }
+                },
+            )
+        }) { padding ->
+            Column(Modifier.fillMaxSize().padding(padding).padding(16.dp)) {
+                TabRow(selectedTabIndex = mode) {
+                    Tab(selected = mode == 0, onClick = { mode = 0 }, text = { Text(stringResource(TextR.string.live_picker_choose_from_device)) })
+                    Tab(selected = mode == 1, onClick = { mode = 1 }, text = { Text(stringResource(TextR.string.hardware_key_capture_button)) })
+                    Tab(selected = mode == 2, onClick = { mode = 2 }, text = { Text(stringResource(TextR.string.live_picker_enter_manually)) })
+                }
+                Spacer(Modifier.height(12.dp))
+                when (mode) {
+                    0 -> LazyColumn(Modifier.weight(1f)) {
+                        items(options, key = { it.value }) { option ->
+                            Row(
+                                Modifier.fillMaxWidth().clickable { selected = option.value }.padding(vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                RadioButton(selected = selected == option.value, onClick = { selected = option.value })
+                                Spacer(Modifier.width(8.dp))
+                                Column {
+                                    Text(option.label)
+                                    Text(option.detail.orEmpty(), style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                    }
+                    1 -> Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
+                        Button(onClick = onRecord, modifier = Modifier.fillMaxWidth()) {
+                            Text(stringResource(TextR.string.hardware_key_capture_button))
+                        }
+                    }
+                    else -> Column(Modifier.weight(1f)) {
+                        OutlinedTextField(
+                            value = manual,
+                            onValueChange = { manual = it.filter(Char::isDigit) },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text(stringResource(TextR.string.live_picker_enter_manually)) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                        )
+                    }
+                }
+                HorizontalDivider()
+                Text("KeyCode: " + (if (mode == 2) manual else selected), modifier = Modifier.padding(vertical = 12.dp))
+                Button(
+                    onClick = {
+                        val code = if (mode == 2) manual else selected
+                        val number = code.toIntOrNull()
+                        if (number != null && number > 0) {
+                            onPick(options.firstOrNull { it.value == code }
+                                ?: SystemPickerOption(code, android.view.KeyEvent.keyCodeToString(number)))
+                        }
+                    },
+                    enabled = (if (mode == 2) manual else selected).toIntOrNull()?.let { it > 0 } == true,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text(stringResource(TextR.string.feature_picker_select_value)) }
+            }
+        }
     }
 }
 
