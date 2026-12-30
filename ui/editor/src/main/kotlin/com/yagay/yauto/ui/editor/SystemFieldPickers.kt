@@ -430,7 +430,7 @@ private fun PhysicalKeyPickerDialog(
                     }
                 }
                 HorizontalDivider()
-                Text("KeyCode: " + (if (mode == 2) manual else selected), modifier = Modifier.padding(vertical = 12.dp))
+                Text(android.view.KeyEvent.keyCodeToString((if (mode == 2) manual else selected).toIntOrNull() ?: 0), modifier = Modifier.padding(vertical = 12.dp))
                 Button(
                     onClick = {
                         val code = if (mode == 2) manual else selected
