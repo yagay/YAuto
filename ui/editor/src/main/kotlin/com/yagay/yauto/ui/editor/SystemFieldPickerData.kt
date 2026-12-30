@@ -141,7 +141,7 @@ internal fun loadSystemPickerOptions(
             val physicalCodes = listOf(
                 KeyEvent.KEYCODE_POWER, KeyEvent.KEYCODE_VOLUME_UP,
                 KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_CAMERA,
-                KeyEvent.KEYCODE_FOCUS, KeyEvent.KEYCODE_HEADSETPHOOK,
+                KeyEvent.KEYCODE_FOCUS, 79,
                 KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_NEXT,
                 KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_MEDIA_PLAY,
                 KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_BACK,
