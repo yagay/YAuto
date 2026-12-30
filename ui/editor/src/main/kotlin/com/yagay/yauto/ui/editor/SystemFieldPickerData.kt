@@ -124,7 +124,7 @@ internal fun loadSystemPickerOptions(
         }
         FieldPickerSource.KeyCode -> {
             val device = hardwareKeys.keyCodes.map {
-                SystemPickerOption(it.value, it.label, it.detail)
+                SystemPickerOption(it.value, hardwareKeyDisplayName(it.label), it.detail)
             }
             val standard = KeyEvent::class.java.fields
                 .asSequence()
@@ -132,7 +132,7 @@ internal fun loadSystemPickerOptions(
                 .mapNotNull { field ->
                     runCatching {
                         val value = field.getInt(null).toString()
-                        SystemPickerOption(value, field.name.removePrefix("KEYCODE_"), "Android KeyCode $value")
+                        SystemPickerOption(value, hardwareKeyDisplayName(field.name.removePrefix("KEYCODE_")), "Android KeyCode $value")
                     }.getOrNull()
                 }
                 .toList()
@@ -354,3 +354,26 @@ internal fun installedApps(context: Context, locale: Locale): List<InstalledApp>
         }
     }
 }.getOrDefault(emptyList())
+
+/** Human-readable physical key labels; unknown OEM keys retain their Android name. */
+private fun hardwareKeyDisplayName(raw: String): String {
+    val names = mapOf(
+        "POWER" to "电源键", "VOLUME_UP" to "音量加", "VOLUME_DOWN" to "音量减",
+        "BACK" to "返回键", "HOME" to "主页键", "APP_SWITCH" to "最近任务",
+        "CAMERA" to "相机键", "FOCUS" to "相机对焦", "HEADSETPHOOK" to "耳机接听键",
+        "MEDIA_PLAY_PAUSE" to "播放/暂停", "MEDIA_PLAY" to "播放",
+        "MEDIA_PAUSE" to "暂停", "MEDIA_NEXT" to "下一曲",
+        "MEDIA_PREVIOUS" to "上一曲", "MEDIA_STOP" to "停止",
+        "MEDIA_FAST_FORWARD" to "快进", "MEDIA_REWIND" to "快退",
+        "MUTE" to "静音", "VOLUME_MUTE" to "音量静音",
+        "ASSIST" to "助手键", "VOICE_ASSIST" to "语音助手",
+        "MENU" to "菜单键", "ENTER" to "回车键", "SPACE" to "空格键",
+        "DPAD_UP" to "方向上", "DPAD_DOWN" to "方向下",
+        "DPAD_LEFT" to "方向左", "DPAD_RIGHT" to "方向右",
+        "DPAD_CENTER" to "方向确认", "ESCAPE" to "退出键",
+        "DEL" to "退格键", "FORWARD_DEL" to "删除键",
+        "BUTTON_A" to "手柄 A", "BUTTON_B" to "手柄 B",
+        "BUTTON_X" to "手柄 X", "BUTTON_Y" to "手柄 Y",
+    )
+    return names[raw]?.let { "$it ($raw)" } ?: raw.replace('_', ' ')
+}
