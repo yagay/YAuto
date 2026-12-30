@@ -366,7 +366,7 @@ private fun PhysicalKeyPickerDialog(
         android.view.KeyEvent.KEYCODE_VOLUME_UP to "Volume up",
         android.view.KeyEvent.KEYCODE_VOLUME_DOWN to "Volume down",
         android.view.KeyEvent.KEYCODE_BACK to "Back",
-        android.view.KeyEvent.KEYCODE_HEADSETPHOOK to "Headset",
+        79 to "Headset",
         android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE to "Play / pause",
         android.view.KeyEvent.KEYCODE_CAMERA to "Camera",
         android.view.KeyEvent.KEYCODE_MEDIA_NEXT to "Next track",
