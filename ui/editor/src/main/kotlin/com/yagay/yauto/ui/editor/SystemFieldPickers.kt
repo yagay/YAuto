@@ -339,6 +339,7 @@ private fun SystemValuePickerDialog(
     val hardwareKeyCatalogLoader = LocalHardwareKeyCatalogLoader.current
     val liveSystemLoader = LocalLiveSystemFieldPicker.current
     var query by remember { mutableStateOf("") }
+    var showAllAndroidKeys by remember(picker) { mutableStateOf(false) }
     var loading by remember(picker, allValues) { mutableStateOf(true) }
     var refreshSequence by remember(picker, descriptorId, fieldKey) { mutableIntStateOf(0) }
     var options by remember(picker, allValues) { mutableStateOf(emptyList<SystemPickerOption>()) }
@@ -367,8 +368,14 @@ private fun SystemValuePickerDialog(
         loading = false
     }
 
-    val filtered = remember(options, query) {
-        options.filter { option ->
+    val filtered = remember(options, query, showAllAndroidKeys) {
+        val visible = if (picker == FieldPickerSource.KeyCode && !showAllAndroidKeys) {
+            options.filter { option ->
+                option.value.toIntOrNull() in setOf(26, 24, 25, 27, 80, 79, 85, 87, 88, 126, 127, 4, 3, 187, 219, 231) ||
+                    option.detail.orEmpty().contains("KeyCode ")
+            }
+        } else options
+        visible.filter { option ->
             query.isBlank() ||
                 option.label.contains(query, ignoreCase = true) ||
                 option.value.contains(query, ignoreCase = true) ||
@@ -407,6 +414,17 @@ private fun SystemValuePickerDialog(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(stringResource(TextR.string.live_picker_refresh))
+                    }
+                }
+                if (picker == FieldPickerSource.KeyCode) {
+                    item {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                if (showAllAndroidKeys) "All Android key codes" else "Physical buttons",
+                                modifier = Modifier.weight(1f),
+                            )
+                            Switch(checked = showAllAndroidKeys, onCheckedChange = { showAllAndroidKeys = it })
+                        }
                     }
                 }
                 if (unavailable) {
