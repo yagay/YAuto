@@ -358,22 +358,22 @@ internal fun installedApps(context: Context, locale: Locale): List<InstalledApp>
 /** Human-readable physical key labels; unknown OEM keys retain their Android name. */
 private fun hardwareKeyDisplayName(raw: String): String {
     val names = mapOf(
-        "POWER" to "电源键", "VOLUME_UP" to "音量加", "VOLUME_DOWN" to "音量减",
-        "BACK" to "返回键", "HOME" to "主页键", "APP_SWITCH" to "最近任务",
-        "CAMERA" to "相机键", "FOCUS" to "相机对焦", "HEADSETPHOOK" to "耳机接听键",
-        "MEDIA_PLAY_PAUSE" to "播放/暂停", "MEDIA_PLAY" to "播放",
-        "MEDIA_PAUSE" to "暂停", "MEDIA_NEXT" to "下一曲",
-        "MEDIA_PREVIOUS" to "上一曲", "MEDIA_STOP" to "停止",
-        "MEDIA_FAST_FORWARD" to "快进", "MEDIA_REWIND" to "快退",
-        "MUTE" to "静音", "VOLUME_MUTE" to "音量静音",
-        "ASSIST" to "助手键", "VOICE_ASSIST" to "语音助手",
-        "MENU" to "菜单键", "ENTER" to "回车键", "SPACE" to "空格键",
-        "DPAD_UP" to "方向上", "DPAD_DOWN" to "方向下",
-        "DPAD_LEFT" to "方向左", "DPAD_RIGHT" to "方向右",
-        "DPAD_CENTER" to "方向确认", "ESCAPE" to "退出键",
-        "DEL" to "退格键", "FORWARD_DEL" to "删除键",
-        "BUTTON_A" to "手柄 A", "BUTTON_B" to "手柄 B",
-        "BUTTON_X" to "手柄 X", "BUTTON_Y" to "手柄 Y",
+        "POWER" to "Power", "VOLUME_UP" to "Volume up", "VOLUME_DOWN" to "Volume down",
+        "BACK" to "Back", "HOME" to "Home", "APP_SWITCH" to "Recent apps",
+        "CAMERA" to "Camera", "FOCUS" to "Camera focus", "HEADSETPHOOK" to "Headset button",
+        "MEDIA_PLAY_PAUSE" to "Play / pause", "MEDIA_PLAY" to "Play",
+        "MEDIA_PAUSE" to "Pause", "MEDIA_NEXT" to "Next track",
+        "MEDIA_PREVIOUS" to "Previous track", "MEDIA_STOP" to "Stop",
+        "MEDIA_FAST_FORWARD" to "Fast forward", "MEDIA_REWIND" to "Rewind",
+        "MUTE" to "Mute", "VOLUME_MUTE" to "Volume mute",
+        "ASSIST" to "Assistant", "VOICE_ASSIST" to "Voice assistant",
+        "MENU" to "Menu", "ENTER" to "Enter", "SPACE" to "Space",
+        "DPAD_UP" to "Up", "DPAD_DOWN" to "Down",
+        "DPAD_LEFT" to "Left", "DPAD_RIGHT" to "Right",
+        "DPAD_CENTER" to "Select", "ESCAPE" to "Escape",
+        "DEL" to "Backspace", "FORWARD_DEL" to "Delete",
+        "BUTTON_A" to "Gamepad A", "BUTTON_B" to "Gamepad B",
+        "BUTTON_X" to "Gamepad X", "BUTTON_Y" to "Gamepad Y",
     )
     return names[raw]?.let { "$it ($raw)" } ?: raw.replace('_', ' ')
 }
