@@ -136,9 +136,26 @@ internal fun loadSystemPickerOptions(
                     }.getOrNull()
                 }
                 .toList()
-            (device + standard)
+            // Physical buttons first: users should not have to search the full
+            // Android key-code catalogue to configure a hardware trigger.
+            val physicalCodes = listOf(
+                KeyEvent.KEYCODE_POWER, KeyEvent.KEYCODE_VOLUME_UP,
+                KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_CAMERA,
+                KeyEvent.KEYCODE_FOCUS, KeyEvent.KEYCODE_HEADSETPHOOK,
+                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_NEXT,
+                KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_MEDIA_PLAY,
+                KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_BACK,
+                KeyEvent.KEYCODE_HOME, KeyEvent.KEYCODE_APP_SWITCH,
+                KeyEvent.KEYCODE_ASSIST, KeyEvent.KEYCODE_VOICE_ASSIST,
+            ).map { it.toString() }.toSet()
+            val physical = (device + standard)
+                .filter { it.value in physicalCodes }
+                .distinctBy { it.value }
+            val remaining = (device + standard)
+                .filterNot { it.value in physicalCodes }
                 .distinctBy { it.value }
                 .sortedWith { left, right -> comparator.compare(left.label, right.label) }
+            physical + remaining
         }
         FieldPickerSource.WifiSsid -> {
             val manager = context.applicationContext.getSystemService(WifiManager::class.java)
